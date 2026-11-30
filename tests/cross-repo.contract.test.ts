@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { defaultPlatformRoot, defaultWorkspaceRoot, resolveFrontendRoot, resolveLibreclinicaApiRoot } from '../collectors/workspace-paths';
+import { defaultPlatformRoot, defaultWorkspaceRoot, resolveFrontendRoot, resolveLibreclinicaApiRoot, resolveTrainingModuleRoot } from '../collectors/workspace-paths';
 import { buildPlatformSummary } from '../generators/22-platform-validation-summary';
 import { SYSTEM_INFO } from '../config/system-info';
 import { TA3_INSPECTION_COVERAGE } from '../config/ta3-inspection-coverage';
@@ -39,6 +40,38 @@ test('the framework vendors the EDC API\'s shared-types build: the same selector
   const relative = selector.replace(/^file:/, '');
   for (const file of [relative, `${relative}.json`]) {
     assert.ok(sibling(path.join(edc, file)).equals(fs.readFileSync(path.join(root, file))), `${file} differs from the EDC API's copy`);
+  }
+});
+
+test('installed training, API, UI and framework packages agree on the public quiz wire', () => {
+  const workspace = defaultWorkspaceRoot();
+  const training = resolveTrainingModuleRoot(workspace);
+  assert.ok(training, 'the training service checkout is required for quiz contract verification');
+  const contract = `${PACKAGE}/training-assessment`;
+  const cases = require(`${contract}/vectors`) as Record<string, {
+    valid: Array<{name: string; value: unknown}>;
+    invalid: Array<{name: string; value: unknown}>;
+  }>;
+  const validators = {
+    startRequest: 'isStartTrainingRequest', submitRequest: 'isSubmitQuizRequest',
+    startedRecord: 'isStartedTrainingRecord', recordedResult: 'isRecordedTrainingQuizResult',
+    failure: 'isTrainingAssessmentFailure',
+  };
+  for (const checkout of [training, resolveLibreclinicaApiRoot(workspace), resolveFrontendRoot(workspace), root]) {
+    const installed = createRequire(path.join(checkout, 'package.json'));
+    const entry = fs.realpathSync(installed.resolve(contract));
+    const directory = fs.realpathSync(path.join(checkout, 'node_modules', PACKAGE));
+    assert.ok(entry.startsWith(directory + path.sep), `${checkout} must load its installed package`);
+    const api = installed(contract) as Record<string, (value: unknown) => boolean>;
+    for (const [operation, validator] of Object.entries(validators)) {
+      const vectors = cases[operation];
+      assert.ok(vectors?.valid.length && vectors.invalid.length, `missing vectors for ${operation}`);
+      for (const [kind, expected] of [['valid', true], ['invalid', false]] as const) {
+        for (const vector of vectors[kind]) {
+          assert.equal(api[validator](vector.value), expected, `${checkout}: ${operation} ${vector.name}`);
+        }
+      }
+    }
   }
 });
 
