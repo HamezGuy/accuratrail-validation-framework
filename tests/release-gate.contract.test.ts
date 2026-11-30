@@ -5,7 +5,7 @@ import test, { type TestContext } from 'node:test';
 import { generate, type ReleaseGateEvidenceSource } from '../generators/16-release-gate-checklist';
 import { IQ_CASE_IDS, PQ_CASE_IDS } from '../config/qualification-case-ids';
 import { OQ_CASE_IDS } from '../config/oq-case-registry';
-import { saveEvidence, type EvidenceCategory, type EvidenceResult } from '../runners/evidence-capture';
+import { currentEvidenceMarking, DEVELOPMENT_RUN_NOTICE, saveEvidence, setEvidenceMarking, type EvidenceCategory, type EvidenceResult } from '../runners/evidence-capture';
 import { releaseIdentityFromInputs, releaseStamp } from '../runners/release-identity';
 import { temporaryDirectory } from './generated-documents';
 
@@ -99,4 +99,59 @@ test('export needs the PDF, audit, CSV and native source evidence from the same 
   const other = releaseStamp(releaseIdentityFromInputs({ api: 'd'.repeat(40), ui: 'b'.repeat(40), core: 'c'.repeat(40) }));
   assert.equal(status(report(t, { oq, pq: [row('PQ-035', { releaseUnderTest: other })] }), 'Record export tested'), 'Incomplete');
   assert.throws(() => report(t, { oq: [...oq, row('PQ-035')] }), /belongs outside oq evidence/);
+});
+
+test('persisted markings survive reopening a complete run and explain its release disposition', t => {
+  const previous = currentEvidenceMarking();
+  t.after(() => setEvidenceMarking(previous));
+  for (const [synthetic, retained, expected] of [
+    [false, false, 'Incomplete'],
+    [true, true, 'Incomplete'],
+    [true, false, 'Incomplete'],
+    [false, true, 'PASS'],
+  ] as const) {
+    const dir = temporaryDirectory(t, 'accura-release-marking-');
+    setEvidenceMarking({ synthetic, retained });
+    saveEvidence(dir, 'iq', IQ_CASE_IDS.map(id => row(id)));
+    setEvidenceMarking(undefined);
+    generate(dir, dir);
+    const checklist = readChecklist(dir);
+    const iq = gate(checklist, 'IQ passed');
+    assert.equal(status(checklist, 'IQ passed'), expected);
+    assert.match(iq, /35 of 35 required runner cases passed/);
+    assert.equal(iq.includes(DEVELOPMENT_RUN_NOTICE), !retained);
+    assert.equal(iq.includes('Synthetic engineering evidence'), synthetic);
+  }
+});
+
+test('mixed release evidence, including marked supporting records, holds the specific gate and preserves observed failures', t => {
+  const dir = temporaryDirectory(t, 'accura-release-mixed-');
+  const oq = ['OQ-032', 'OQ-047', 'OQ-048', 'OQ-067'].map(id => row(id));
+  saveEvidence(dir, 'oq', oq);
+  saveEvidence(dir, 'pq', [row('PQ-035', { relatedEvidence: [row('SOURCE-EXCHANGE', { synthetic: true })] })]);
+  saveEvidence(dir, 'iq', IQ_CASE_IDS.map((id, index) => index === 0
+    ? row(id, { passed: false, responseStatus: 500, retention: DEVELOPMENT_RUN_NOTICE }) : row(id)));
+  generate(dir, dir);
+  const checklist = readChecklist(dir);
+  assert.equal(status(checklist, 'Record export tested'), 'Incomplete');
+  assert.match(gate(checklist, 'Record export tested'), /Synthetic engineering evidence/);
+  assert.equal(status(checklist, 'IQ passed'), 'FAIL');
+  assert.match(gate(checklist, 'IQ passed'), /IQ-001.*Development run/);
+
+  const releaseCases = IQ_CASE_IDS.map(id => row(id));
+  const mixedCase = report(t, { iq: [row('IQ-001', { synthetic: true }), ...releaseCases.slice(1)] });
+  assert.equal(status(mixedCase, 'IQ passed'), 'Incomplete');
+  assert.match(gate(mixedCase, 'IQ passed'), /Synthetic engineering evidence/);
+  const mixed = report(t, { iq: [...releaseCases, row('IQ-SETUP', { retention: DEVELOPMENT_RUN_NOTICE })] });
+  assert.equal(status(mixed, 'IQ passed'), 'Incomplete');
+  assert.match(gate(mixed, 'IQ passed'), /Development run/);
+});
+
+test('the active run marking also applies when the source returns unmarked records', t => {
+  const previous = currentEvidenceMarking();
+  t.after(() => setEvidenceMarking(previous));
+  setEvidenceMarking({ retained: true, synthetic: true });
+  const checklist = report(t, { iq: IQ_CASE_IDS.map(id => row(id)) });
+  assert.equal(status(checklist, 'IQ passed'), 'Incomplete');
+  assert.match(gate(checklist, 'IQ passed'), /Synthetic engineering evidence/);
 });
