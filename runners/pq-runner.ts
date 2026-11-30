@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { PQ_CASE_IDS } from '../config/qualification-case-ids';
 import { SIGNATURE_MEANINGS } from '@accura-trial/shared-types';
 import { login, qualificationCredentials } from './auth';
 import {
@@ -13,6 +14,8 @@ import {
 import { cloneStudy, pendingStudy, type StudyWorkspace, type StudyActivationReview, type StudyTransport, expectStudySuccess, nativeId } from './study-definition-client';
 import { captureStudyOperation, captureQualificationOperation } from './study-qualification';
 import { draftWithoutSourceCustody, qualificationOptions, syntheticStudyDefinition } from './qualification-fixture';
+
+export { PQ_CASE_IDS };
 
 /** PQ operator credentials come only from the environment: OQ_USERNAME / OQ_PASSWORD
  * take precedence over PQ_USERNAME / PQ_PASSWORD. There is no built-in account; a
@@ -537,9 +540,6 @@ export function createWorkflowState(baseUrl: string, adminToken: string | null =
     baseUrl,
   };
 }
-
-/** The PQ registry: every case the runner records a result for. */
-export const PQ_CASE_IDS: readonly string[] = Array.from({ length: 40 }, (_, index) => `PQ-${String(index + 1).padStart(3, '0')}`);
 
 export async function run(outputDir: string, baseUrl: string, _workspaceRoot?: string, qualificationFlags: readonly string[] = []): Promise<EvidenceResult[]> {
   const { username: pqUsername, password: pqPassword } = pqCredentials();

@@ -19,6 +19,7 @@ import {
 } from './evidence-capture';
 import { defaultWorkspaceRoot, resolveFrontendRoot, resolveLibreclinicaApiRoot } from '../collectors/workspace-paths';
 import { SYSTEM_INFO } from '../config/system-info';
+import { IQ_CASE_COUNT, IQ_CASE_IDS } from '../config/qualification-case-ids';
 import {
   composeServiceEnvironment, dotenvEnvironment, readTargetConfiguration, sameTarget, sourceFlagValue,
   CORE_API_SERVICE, TARGET_CONFIGURATION_CONTRACT,
@@ -31,9 +32,7 @@ import {
 
 export { readVendoredArchive, type VendoredArchive } from './vendored-archive';
 
-/** The IQ protocol's cases, IQ-001 to IQ-035; the runner records a result for each. */
-export const IQ_CASE_COUNT = 35;
-export const IQ_CASE_IDS: readonly string[] = Array.from({ length: IQ_CASE_COUNT }, (_, index) => `IQ-${String(index + 1).padStart(3, '0')}`);
+export { IQ_CASE_COUNT, IQ_CASE_IDS };
 
 export interface IqRunOptions {
   /** The validation-target-configuration/1 declaration IQ-029 and IQ-033 read (--target-config);

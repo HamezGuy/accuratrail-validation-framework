@@ -10,6 +10,8 @@ import {
 import { TA3_ACCOUNTS, TA3_OQ_CASES, ta3RegulatoryRef } from '../config/ta3-oq-cases';
 import { TA3_INSPECTION_COVERAGE } from '../config/ta3-inspection-coverage';
 import { E6_R3_REFERENCES } from '../config/regulatory-scope';
+import { canonicalJson } from '../runners/evidence-capture';
+import type { TrainingEvidenceSource } from '../generators/15-training-matrix';
 import { runnerCaseCheck } from '../generators/helpers/evidence-linker';
 import { TESTS_LIVE_MAPPINGS } from '../config/tests-live-mapping';
 import { generate as generateOqProtocol } from '../generators/08-oq-protocol';
@@ -107,39 +109,55 @@ test('the TA3 inspection coverage list is W-1\'s: 39 tables in order, two segmen
   assert.ok(TA3_INSPECTION_COVERAGE.every(entry => /^acc_[a-z0-9_]+$/.test(entry.table) && !(entry.late && entry.segmentedOnly)));
 });
 
-const row = (value: unknown) => {
-  const nativeJson = JSON.stringify(value);
-  return { nativeJson, sha256: createHash('sha256').update(nativeJson).digest('hex') };
-};
-const table = (name: string, rows: unknown[]) => ({ table: name, count: rows.length, contentHash: 'module-hash', rows: rows.map(row) });
+const fixtureDigest = (value: unknown): string => createHash('sha256').update(canonicalJson(value, 'training fixture')).digest('hex');
 
-function capture() {
-  return {
-    schemaVersion: 'training-inspection-evidence/1', nonce: 'n', nativeStudyId: 7, actorUserId: 1, studyIds: [7],
-    scopes: [{ studyId: 7 }], capturedAt: '2026-10-21T10:00:00.000Z', observedAt: '2026-10-21T10:00:01.000Z',
-    consistency: 'training-snapshot-with-separate-native-observations', authorityHash: 'a'.repeat(64), complete: true,
-    tables: [
-      table('acc_training_courses', [
-        { id: 1, course_code: 'GCP-101', course_name: 'Synthetic GCP', version: '2.0', passing_score: 80,
-          required_for_roles: ['coordinator', 'investigator'], regulatory_reference: '21 CFR 11.10(i)', active: true, validity_period_days: 365 },
-        { id: 2, course_code: 'ESIG-1', course_name: 'Synthetic signatures', version: '1.0', passing_score: 90,
-          required_for_roles: ['investigator'], regulatory_reference: null, active: true, validity_period_days: null },
-      ]),
-      table('acc_training_obligations', [
-        { id: 10, user_id: 100, course_id: 1, role: 'coordinator', status: 'assigned', due_at: '2026-10-01T00:00:00Z' },
-        { id: 11, user_id: 101, course_id: 1, role: 'coordinator', status: 'assigned', due_at: '2026-12-01T00:00:00Z' },
-        { id: 12, user_id: 102, course_id: 2, role: 'investigator', status: 'assigned', due_at: '2026-10-01T00:00:00Z' },
-        { id: 13, user_id: 103, course_id: 2, role: 'investigator', status: 'withdrawn', due_at: '2026-10-01T00:00:00Z' },
-      ]),
-      table('acc_training_records', [
-        { id: 20, user_id: 100, course_id: 1, status: 'completed', verified_at: '2026-10-02T00:00:00Z' },
-        { id: 21, user_id: 101, course_id: 1, status: 'completed', verified_at: null },
-        { id: 22, user_id: 102, course_id: 2, status: 'in_progress', verified_at: null },
-      ]),
-    ],
-    materialSources: [], sourceChecks: [], impactSources: [], impactChecks: [], originalPins: [],
-    gaps: ['Synthetic gap'], limitations: [], evidenceHash: 'e'.repeat(64),
+type FixtureRow = Record<string, unknown>;
+function trainingStores() {
+  const cycle = '2a2a2a2a-5050-4242-8181-bbbbbbbbbbbb';
+  const assessedAt = '2026-10-02T12:05:00Z', expiry = '2027-10-02T12:05:00Z';
+  const result = {passed: true, score: 100, totalQuestions: 1, correctAnswers: 1, certificateNumber: 'fixture-cert', expirationDate: expiry};
+  const answers = [{questionId: 5, selectedOptions: [0]}], requestId = '44444444-2222-4000-8888-555555555555';
+  const requestHash = fixtureDigest({schemaVersion: 'training-quiz-request/1', userId: 100, courseId: 1, contentRevision: 4,
+    recordId: 20, cycleId: cycle, requestId, answers});
+  const receipt = {schemaVersion: 'training-assessment/1', grader: 'exact-option-set/1', id: 'aaaaaaaa-0000-4000-8888-cccccccccccc',
+    actorUserId: 100, recordId: 20, courseId: 1, cycleId: cycle, attemptNumber: 1,
+    courseVersion: '2.0', contentRevision: 4, assessedAt, startedAt: '2026-10-02T12:00:00Z', requestId, requestHash,
+    authorityFingerprint: 'c'.repeat(64), contentHash: 'd'.repeat(64), answers,
+    grades: [{questionId: 5, selectedOptions: [0], correctOptions: [0], correct: true}], assignments: [], materialProof: null, result};
+  const reference = {id: receipt.id, hash: fixtureDigest(receipt), cycleId: cycle, attemptNumber: 1};
+  const assigned = {id: 10, user_id: 100, course_id: 1, role: 'coordinator', status: 'assigned', scope: {studyId: 7},
+    course_version: '2.0', content_revision: 4, due_at: '2026-10-01T00:00:00Z'};
+  const store: Record<string, FixtureRow[]> = {
+    acc_training_obligations: [assigned, {...assigned, id: 11, status: 'withdrawn'}],
+    acc_training_obligation_events: [], acc_training_impact_plans: [], acc_training_impact_events: [],
+    acc_training_courses: [{id: 1, course_code: 'GCP-101', course_name: 'Synthetic GCP', version: '2.0', content_revision: 4,
+      passing_score: 80, required_for_roles: ['coordinator'], active: true, validity_period_days: 365}],
+    acc_training_slides: [], acc_training_questions: [],
+    acc_training_records: [{id: 20, user_id: 100, course_id: 1, status: 'completed', course_version: '2.0',
+      content_revision: 4, attempts: 1, assessment_cycle_id: cycle, assessment_receipt: reference, score: 100, certificate_number: 'fixture-cert',
+      completed_at: assessedAt, expiration_date: expiry, verified_by: 101, verified_at: '2026-10-03T12:00:00Z'}],
+    acc_training_record_history: [{record_id: 20, user_id: 100, course_id: 1, assessment_cycle_id: cycle, event_kind: 'quiz_attempt',
+      request_key: requestId, request_hash: requestHash, assessment: {...receipt, hash: reference.hash}}],
+    acc_training_material_drafts: [], acc_training_material_publications: [], acc_training_material_events: [], acc_training_audit_log: [],
   };
+  return store;
+}
+
+function capture(stores = trainingStores()) {
+  const tables = Object.entries(stores).map(([table, values]) => {
+    const rows = values.map(value => {
+      const nativeJson = JSON.stringify(value);
+      return {nativeJson, sha256: createHash('sha256').update(nativeJson).digest('hex')};
+    });
+    return { table, count: rows.length, contentHash: fixtureDigest(rows), rows };
+  });
+  const body = { nativeStudyId: 7, actorUserId: 1, studyIds: [7], scopes: [{studyId: 7}],
+    capturedAt: '2026-10-21T10:00:00.000Z', authorityHash: 'a'.repeat(64), complete: true,
+    tables, materialSources: [], sourceChecks: [], impactSources: [], impactChecks: [], originalPins: [],
+    gaps: ['Synthetic gap'], limitations: ['Selected retained obligations only.'] };
+  return { schemaVersion: 'training-inspection-evidence/1', nonce: 'b'.repeat(32),
+    observedAt: '2026-10-21T10:00:01.000Z', consistency: 'training-snapshot-with-separate-native-observations',
+    ...body, evidenceHash: fixtureDigest(body) };
 }
 
 test('without a training capture the matrix states that nothing is shown instead of a fixed table', t => {
@@ -150,25 +168,64 @@ test('without a training capture the matrix states that nothing is shown instead
   assert.doesNotMatch(matrix, /Developer \/ Maintainer|HIPAA Workforce|\| Required \|/);
 });
 
-test('the training matrix renders requirements and status from the training module capture', t => {
-  const directory = workspace(t);
-  const source = path.join(directory, 'capture.json');
-  fs.writeFileSync(source, JSON.stringify(capture()));
-  retainTrainingInspectionEvidence(source, directory);
+test('retained matrix counts all assigned obligations and reports only linked historical evidence', t => {
+  const directory = workspace(t), source = path.join(directory, 'capture.json'), stores = trainingStores();
+  stores.acc_training_courses.push({...stores.acc_training_courses[0], id: 2, active: false, course_code: 'Retired'});
+  stores.acc_training_obligations.push({...stores.acc_training_obligations[0], id: 12, course_id: 2});
+  const evidence = capture(stores);
+  fs.writeFileSync(source, JSON.stringify(evidence));
+  const retained = retainTrainingInspectionEvidence(source, directory);
+  assert.equal(fs.readFileSync(retained, 'utf8'), fs.readFileSync(source, 'utf8'));
   generateTrainingMatrix(directory, directory);
   const matrix = fs.readFileSync(path.join(directory, '15-training-matrix.md'), 'utf8');
-  assert.match(matrix, /\| \*\*coordinator\*\* \| Not required \| Required \|/);
-  assert.match(matrix, /\| \*\*investigator\*\* \| Required \| Required \|/);
-  assert.match(matrix, /\| coordinator \| GCP-101 \| 2 \| 2 \| 1 \| 0 \|/);
-  assert.match(matrix, /\| investigator \| ESIG-1 \| 1 \| 0 \| 0 \| 1 \|/);
-  assert.match(matrix, /\| investigator \| GCP-101 \| 0 \| 0 \| 0 \| 0 \|/);
-  assert.match(matrix, /Evidence hash \(training module\) \| e{64}/);
+  assert.match(matrix, /2 assigned obligations.*1 withdrawn obligations/);
+  assert.match(matrix, /\| 10 \| coordinator \| GCP-101 \| 2.0 \| 4 \| Pass and independent verification recorded \| Verified after due time \|/);
+  assert.match(matrix, /\| 12 \| coordinator \| Retired \| 2.0 \| 4 \| Inactive course/);
+  assert.match(matrix, /Current duty readiness: unverified/);
   assert.match(matrix, /Gaps reported by the training module:\*\* Synthetic gap/);
+  assert.ok(matrix.includes(evidence.evidenceHash));
+});
 
-  const tampered = capture();
-  tampered.tables[0].rows[0].nativeJson = tampered.tables[0].rows[0].nativeJson.replace('GCP-101', 'GCP-999');
-  assert.throws(() => verifyTrainingInspectionEvidence(JSON.stringify(tampered), 'tampered'), /differs from its SHA-256/);
-  assert.throws(() => verifyTrainingInspectionEvidence(JSON.stringify({ ...capture(), complete: false }), 'partial'), /not a complete/);
+test('training matrix distinguishes missing, expired, stale and inconsistent records using the database cutoff', t => {
+  const cases: Array<[string, (stores: ReturnType<typeof trainingStores>) => void]> = [
+    ['Legacy completion summary only', s => { s.acc_training_records[0].assessment_cycle_id = null; s.acc_training_records[0].assessment_receipt = null; }],
+    ['Learner record for another revision', s => { s.acc_training_records[0].content_revision = 2; }],
+    ['Assignment superseded by course revision', s => { s.acc_training_courses[0].version = '3.0'; }],
+    ['Expired at capture', s => { s.acc_training_records[0].expiration_date = '2026-10-21T10:00:00Z'; }],
+    ['Pass recorded, verification pending', s => { s.acc_training_records[0].verified_by = null; s.acc_training_records[0].verified_at = null; }],
+    ['Independent verification evidence inconsistent', s => { s.acc_training_records[0].verified_by = 100; }],
+    ['Independent verification evidence inconsistent', s => { s.acc_training_records[0].verified_at = '2026-10-21T10:00:00.500Z'; }],
+    ['Independent verification evidence inconsistent', s => { s.acc_training_records[0].verified_at = '2026-10-01T10:00:00Z'; }],
+    ['Referenced assessment attempt missing', s => { s.acc_training_record_history = []; }],
+    ['Assessment receipt conflicts with learner record', s => { s.acc_training_records[0].score = 94; }],
+    ['Assessment receipt conflicts with learner record', s => { s.acc_training_record_history[0].user_id = 222; }],
+    ['No learner record retained', s => { s.acc_training_records = []; }],
+    ['Completion evidence inconsistent', s => { s.acc_training_records[0].expiration_date = 'unknown'; }],
+  ];
+  const directory = workspace(t);
+  for (const [reason, mutate] of cases) {
+    const stores = trainingStores(); mutate(stores);
+    const source: TrainingEvidenceSource = {read: () => JSON.stringify(capture(stores))};
+    generateTrainingMatrix(directory, directory, source);
+    const output = fs.readFileSync(path.join(directory, '15-training-matrix.md'), 'utf8');
+    assert.ok(output.includes(`| ${reason} |`), reason);
+    assert.doesNotMatch(output, /\| Pass and independent verification recorded \|/);
+  }
+});
+
+test('training matrix refuses mismatched census, table, body, row and duplicate identities', t => {
+  const tamper = capture();
+  tamper.tables[0].rows[0].nativeJson = '{}';
+  assert.throws(() => verifyTrainingInspectionEvidence(JSON.stringify(tamper), 'tampered'), /differs from its SHA-256/);
+  const changed = capture();
+  changed.tables[0].rows.reverse();
+  assert.throws(() => verifyTrainingInspectionEvidence(JSON.stringify(changed), 'order'), /content hash differs/);
+  assert.throws(() => verifyTrainingInspectionEvidence(JSON.stringify({...capture(), capturedAt: '2026-10-21T09:59:00Z'}), 'replaced cutoff'), /evidence hash differs/);
+  assert.throws(() => verifyTrainingInspectionEvidence(JSON.stringify({...capture(), complete: false}), 'partial'), /not a complete/);
+  const incomplete = trainingStores(); delete incomplete.acc_training_material_events;
+  assert.throws(() => verifyTrainingInspectionEvidence(JSON.stringify(capture(incomplete)), 'absent table'), /not a complete/);
+  const dir = workspace(t), repeated = trainingStores(); repeated.acc_training_records.push({...repeated.acc_training_records[0], id: 30});
+  assert.throws(() => generateTrainingMatrix(dir, dir, { read: () => JSON.stringify(capture(repeated)) }), /duplicate learner\/course/);
 });
 
 test('the tests-live mapping is read into the traceability matrix and names existing scripts', t => {

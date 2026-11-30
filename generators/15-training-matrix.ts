@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
+import { canonicalJson, isRecord, strictObject } from '../runners/evidence-capture';
 import { e6r3 } from '../config/regulatory-scope';
 import {
   documentHeader,
@@ -36,28 +37,69 @@ interface TrainingInspectionEvidence {
 
 type Row = Record<string, unknown>;
 
-/** Structural and per-row byte checks of a training inspection capture. The
- * evidence hash itself belongs to the training module and is reported, not recomputed. */
+/** V1 producer order. Each store participates in the capture hash, including empty stores. */
+const inspectionTables = [
+  'acc_training_obligations', 'acc_training_obligation_events', 'acc_training_impact_plans',
+  'acc_training_impact_events', 'acc_training_courses', 'acc_training_slides', 'acc_training_questions',
+  'acc_training_records', 'acc_training_record_history', 'acc_training_material_drafts',
+  'acc_training_material_publications', 'acc_training_material_events', 'acc_training_audit_log',
+];
+const sha = (value: string): string => createHash('sha256').update(value).digest('hex');
+const digest = (value: unknown): string => sha(canonicalJson(value, 'training evidence'));
+const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
+const nonblank = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
+const instant = (value: unknown): number => typeof value === 'string' && /(?:Z|[+-]\d\d(?::?\d\d)?)$/i.test(value) ? Date.parse(value) : NaN;
+const hash = (value: unknown): boolean => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const uuid = (value: unknown): boolean => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+function assertEvidence(valid: unknown, reason: string): asserts valid {
+  if (!valid) throw new Error(reason);
+}
+
+/** Recheck the producer's V1 hash domains. A self-consistent file still needs authenticated origin custody. */
 export function verifyTrainingInspectionEvidence(raw: string, source: string): TrainingInspectionEvidence {
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error(`${source} is not JSON.`); }
+  const summary = ' is not a complete training-inspection-evidence/1 capture.';
+  const bodyKeys = ['nativeStudyId','actorUserId','studyIds','scopes','capturedAt','authorityHash','complete','tables',
+    'materialSources','sourceChecks','impactSources','impactChecks','originalPins','gaps','limitations'];
+  const envelope = strictObject(parsed, source, [...bodyKeys, 'schemaVersion','nonce','observedAt','consistency','evidenceHash']);
   const evidence = parsed as TrainingInspectionEvidence;
-  if (!evidence || evidence.schemaVersion !== 'training-inspection-evidence/1' || evidence.complete !== true
-    || !Array.isArray(evidence.tables) || typeof evidence.evidenceHash !== 'string'
-    || typeof evidence.observedAt !== 'string' || !Number.isSafeInteger(evidence.nativeStudyId)) {
-    throw new Error(`${source} is not a complete training-inspection-evidence/1 capture.`);
+  const capturedAt = instant(evidence.capturedAt), observedAt = instant(evidence.observedAt);
+  assertEvidence(evidence.schemaVersion === 'training-inspection-evidence/1' && evidence.complete === true
+    && envelope.consistency === 'training-snapshot-with-separate-native-observations'
+    && typeof envelope.nonce === 'string' && /^[a-f0-9]{32}$/.test(envelope.nonce)
+    && positive(evidence.nativeStudyId) && positive(envelope.actorUserId) && capturedAt <= observedAt
+    && hash(evidence.authorityHash) && hash(evidence.evidenceHash), source + summary);
+  const ids = envelope.studyIds;
+  assertEvidence(Array.isArray(ids) && ids.length > 0 && ids.length <= 500 && ids.every(positive)
+    && ids.includes(evidence.nativeStudyId) && new Set(ids).size === ids.length && Array.isArray(evidence.scopes)
+    && evidence.scopes.length === ids.length && evidence.scopes.every((s,i) => isRecord(s) && positive(s.studyId)
+      && (s.siteId === undefined || positive(s.siteId)) && (s.siteId ?? s.studyId) === ids[i]), source + summary);
+  for (const key of ['materialSources','sourceChecks','impactSources','impactChecks','originalPins','gaps','limitations']) {
+    assertEvidence(Array.isArray(envelope[key]), source + summary);
   }
-  for (const table of evidence.tables) {
-    if (!table || typeof table.table !== 'string' || !Array.isArray(table.rows) || table.count !== table.rows.length) {
-      throw new Error(`${source}: table ${table?.table ?? '?'} count differs from its rows.`);
-    }
+  assertEvidence((envelope.materialSources as unknown[]).length === (envelope.sourceChecks as unknown[]).length
+    && (envelope.impactSources as unknown[]).length === (envelope.impactChecks as unknown[]).length
+    && evidence.gaps.every(s => typeof s === 'string') && evidence.limitations.length > 0 && evidence.limitations.every(nonblank)
+    && Array.isArray(evidence.tables) && evidence.tables.length === inspectionTables.length, source + summary);
+  let bytes = 0, count = 0;
+  for (const [i, table] of evidence.tables.entries()) {
+    strictObject(table, source, ['table','count','contentHash','rows']);
+    assertEvidence(table.table === inspectionTables[i] && Array.isArray(table.rows) && table.count === table.rows.length
+      && table.count <= 10000, `${source}: inconsistent inspection store census at ${inspectionTables[i]}.`);
+    count += table.count;
     for (const row of table.rows) {
-      if (typeof row.nativeJson !== 'string'
-        || createHash('sha256').update(row.nativeJson).digest('hex') !== row.sha256) {
-        throw new Error(`${source}: a ${table.table} row differs from its SHA-256.`);
-      }
+      strictObject(row, source, ['nativeJson','sha256']);
+      assertEvidence(typeof row.nativeJson === 'string' && sha(row.nativeJson) === row.sha256,
+        `${source}: a ${table.table} row differs from its SHA-256.`);
+      bytes += Buffer.byteLength(row.nativeJson);
+      assertEvidence(count <= 100000 && bytes <= 16*1024*1024 && isRecord(JSON.parse(row.nativeJson)),
+        `${source}: invalid inspection row or capture budget.`);
     }
+    assertEvidence(table.contentHash === digest(table.rows), `${source}: ${table.table} content hash differs.`);
   }
+  const body = Object.fromEntries(bodyKeys.map(key => [key, envelope[key]]));
+  assertEvidence(digest(body) === evidence.evidenceHash, `${source}: training evidence hash differs.`);
   return evidence;
 }
 
@@ -78,49 +120,124 @@ function tableRows(evidence: TrainingInspectionEvidence, name: string): Row[] {
 
 const text = (value: unknown): string => (value === null || value === undefined ? '' : String(value));
 
-interface MatrixModel {
-  evidence: TrainingInspectionEvidence;
-  courses: Row[];
-  roles: string[];
-  status: Array<{ role: string; course: Row; assigned: number; completed: number; verified: number; overdue: number }>;
+interface AssessmentStatus { description: string; verifiedAt?: number; unresolved?: boolean }
+const pair = (learner: unknown, course: unknown): string => `${learner}/${course}`;
+
+function uniqueIndex(rows: Row[], key: (row: Row) => unknown, label: string): Map<unknown, Row> {
+  const entries = new Map<unknown, Row>();
+  for (const row of rows) {
+    const id = key(row);
+    assertEvidence(id !== undefined && id !== null && !entries.has(id), `Missing or duplicate ${label} in training capture.`);
+    entries.set(id, row);
+  }
+  return entries;
 }
 
-function buildModel(evidence: TrainingInspectionEvidence): MatrixModel {
-  const courses = tableRows(evidence, 'acc_training_courses')
-    .filter(course => course.active !== false)
+/** Summarize the training producer's recorded result. It owns grading and duty authorization. */
+function assessmentStatus(obligation: Row, course: Row, record: Row | undefined, attempts: Map<unknown, Row>,
+  cutoff: number): AssessmentStatus {
+  const unclear = (description: string) => ({ description, unresolved: true });
+  if (course.active === false) return { description: 'Inactive course' };
+  if (course.active !== true || !positive(obligation.content_revision) || !positive(course.content_revision)
+    || !nonblank(obligation.course_version) || !nonblank(course.version)) return unclear('Course revision evidence missing');
+  if (course.version !== obligation.course_version || course.content_revision !== obligation.content_revision) {
+    return { description: 'Assignment superseded by course revision' };
+  }
+  if (!record) return { description: 'No learner record retained' };
+  if (!positive(record.content_revision) || !nonblank(record.course_version)) return unclear('Learner revision evidence missing');
+  if (record.course_version !== obligation.course_version || record.content_revision !== obligation.content_revision) {
+    return { description: 'Learner record for another revision' };
+  }
+  if (record.status === 'expired' || instant(record.expiration_date) <= cutoff) return { description: 'Expired at capture' };
+  if (record.status === 'not_started' || record.status === 'in_progress') return { description: 'No completed assessment recorded' };
+  const completed = instant(record.completed_at);
+  if (record.status !== 'completed' || !positive(record.id) || !nonblank(record.certificate_number) || !(completed <= cutoff)
+    || record.expiration_date !== null && !Number.isFinite(instant(record.expiration_date))) return unclear('Completion evidence inconsistent');
+  const ref = record.assessment_receipt;
+  if (!record.assessment_cycle_id && !ref) return unclear('Legacy completion summary only');
+  if (!isRecord(ref) || !uuid(ref.id) || !uuid(ref.cycleId) || ref.cycleId !== record.assessment_cycle_id
+    || !positive(ref.attemptNumber) || !hash(ref.hash)) return unclear('Assessment receipt reference incomplete');
+  const event = attempts.get(ref.id);
+  if (!event || !isRecord(event.assessment)) return unclear('Referenced assessment attempt missing');
+  const {hash: receiptHash, ...receipt} = event.assessment;
+  const result = receipt.result;
+  if (event.record_id !== record.id || event.user_id !== obligation.user_id || event.course_id !== course.id
+    || event.assessment_cycle_id !== ref.cycleId || receiptHash !== ref.hash || digest(receipt) !== receiptHash
+    || receipt.schemaVersion !== 'training-assessment/1' || receipt.grader !== 'exact-option-set/1'
+    || !uuid(receipt.requestId) || event.request_key !== receipt.requestId || !hash(receipt.requestHash) || event.request_hash !== receipt.requestHash
+    || !hash(receipt.contentHash) || !hash(receipt.authorityFingerprint) || !(instant(receipt.startedAt) <= completed)
+    || !Array.isArray(receipt.assignments) || !Array.isArray(receipt.answers) || !Array.isArray(receipt.grades)
+    || receipt.actorUserId !== obligation.user_id || receipt.recordId !== record.id || receipt.courseId !== course.id
+    || receipt.cycleId !== ref.cycleId || receipt.attemptNumber !== ref.attemptNumber || ref.attemptNumber !== record.attempts
+    || receipt.contentRevision !== obligation.content_revision || receipt.courseVersion !== obligation.course_version
+    || instant(receipt.assessedAt) !== completed || !isRecord(result) || result.passed !== true
+    || !positive(result.totalQuestions) || receipt.grades.length !== result.totalQuestions
+    || !positive(result.correctAnswers) || result.correctAnswers > result.totalQuestions
+    || typeof result.score !== 'number' || result.score !== record.score || typeof course.passing_score !== 'number'
+    || !(result.score >= course.passing_score && result.score <= 100 && course.passing_score > 0)
+    || result.certificateNumber !== record.certificate_number
+    || !(result.expirationDate === null && record.expiration_date === null
+      || instant(result.expirationDate) === instant(record.expiration_date))) return unclear('Assessment receipt conflicts with learner record');
+  if (record.verified_by === null && record.verified_at === null) return { description: 'Pass recorded, verification pending' };
+  const verifiedAt = instant(record.verified_at);
+  if (!positive(record.verified_by) || record.verified_by === obligation.user_id || !(completed <= verifiedAt && verifiedAt <= cutoff)) {
+    return unclear('Independent verification evidence inconsistent');
+  }
+  return { description: 'Pass and independent verification recorded', verifiedAt };
+}
+
+function buildModel(evidence: TrainingInspectionEvidence) {
+  const allCourses = tableRows(evidence, 'acc_training_courses');
+  const courses = allCourses.filter(course => course.active === true)
     .sort((a, b) => text(a.course_code).localeCompare(text(b.course_code)));
-  const obligations = tableRows(evidence, 'acc_training_obligations').filter(row => row.status === 'assigned');
-  const records = tableRows(evidence, 'acc_training_records');
-  const required = (course: Row): string[] => (Array.isArray(course.required_for_roles) ? course.required_for_roles.map(text) : []);
+  const byCourse = uniqueIndex(allCourses, row => row.id, 'course');
+  const obligations = tableRows(evidence, 'acc_training_obligations');
+  uniqueIndex(obligations, row => row.id, 'obligation');
+  const records = uniqueIndex(tableRows(evidence, 'acc_training_records'), row => pair(row.user_id, row.course_id), 'learner/course record');
+  const history = tableRows(evidence, 'acc_training_record_history').filter(row => row.event_kind === 'quiz_attempt' && isRecord(row.assessment));
+  const attempts = uniqueIndex(history, row => (row.assessment as Row).id, 'assessment receipt');
+  const required = (course: Row): string[] => Array.isArray(course.required_for_roles) ? course.required_for_roles.map(text) : [];
   const roles = [...new Set([...courses.flatMap(required), ...obligations.map(row => text(row.role))])].filter(Boolean).sort();
-  const observedAt = Date.parse(evidence.observedAt);
-  const status = roles.flatMap(role => courses.map(course => {
-    const assigned = obligations.filter(row => row.role === role && row.course_id === course.id);
-    const recordFor = (row: Row) => records.find(record => record.user_id === row.user_id && record.course_id === row.course_id);
-    const completed = assigned.filter(row => recordFor(row)?.status === 'completed');
-    return {
-      role, course,
-      assigned: assigned.length,
-      completed: completed.length,
-      verified: completed.filter(row => recordFor(row)?.verified_at).length,
-      overdue: assigned.filter(row => recordFor(row)?.status !== 'completed' && Date.parse(text(row.due_at)) < observedAt).length,
-    };
-  })).filter(row => row.assigned > 0 || required(row.course).includes(row.role));
-  return { evidence, courses, roles, status };
+  const cutoff = instant(evidence.capturedAt);
+  const assigned = obligations.filter(row => row.status === 'assigned');
+  const withdrawn = obligations.filter(row => row.status === 'withdrawn').length;
+  assertEvidence(assigned.length + withdrawn === obligations.length, 'Unknown obligation status in training capture.');
+  const status = assigned.map(row => {
+    assertEvidence(positive(row.id) && positive(row.course_id) && positive(row.user_id) && nonblank(row.role)
+      && isRecord(row.scope) && evidence.scopes.some(s => s.studyId === (row.scope as Row).studyId && s.siteId === (row.scope as Row).siteId),
+      'Assigned training obligation has missing identity or falls outside captured scope.');
+    const course = byCourse.get(row.course_id);
+    assertEvidence(course, 'Course referenced by assigned obligation is absent from training capture.');
+    const state = assessmentStatus(row, course, records.get(pair(row.user_id, row.course_id)), attempts, cutoff);
+    const due = instant(row.due_at);
+    let timing = 'Due time unavailable';
+    if (Number.isFinite(due)) {
+      if (state.verifiedAt !== undefined) timing = state.verifiedAt > due ? 'Verified after due time' : 'Verified by due time';
+      else if (due >= cutoff) timing = 'Due at or after capture';
+      else timing = state.unresolved ? 'Past due time, evidence unresolved' : 'Past due time, no qualifying record';
+    }
+    return [text(row.id), text(row.role), text(course.course_code), text(row.course_version) || 'Unknown',
+      text(row.content_revision) || 'Unknown', state.description, timing];
+  });
+  return { evidence, courses, roles, status, withdrawn };
 }
 
-function loadModel(outputDir: string): MatrixModel | undefined {
-  const file = path.join(outputDir, TRAINING_EVIDENCE_RELATIVE);
-  if (!fs.existsSync(file)) return undefined;
-  return buildModel(verifyTrainingInspectionEvidence(fs.readFileSync(file, 'utf-8'), TRAINING_EVIDENCE_RELATIVE));
-}
+/** The filesystem implementation reads the copy retained in this package. Tests may supply an in-memory capture. */
+export interface TrainingEvidenceSource { read(outputDir: string): string | undefined }
+const retainedCapture: TrainingEvidenceSource = {
+  read(outputDir) {
+    try { return fs.readFileSync(path.join(outputDir, TRAINING_EVIDENCE_RELATIVE), 'utf8'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
+  },
+};
 
 const NO_EVIDENCE = 'No `training-inspection-evidence/1` capture was supplied to this package (pass `--training-evidence <file>` '
   + 'with a capture exported from the training module). Requirements, completion and verification are therefore not shown, '
   + 'and training qualification under 21 CFR 11.10(i) remains unverified for this package. Nothing here is assumed.\n\n';
 
-export function generate(outputDir: string, _workspaceRoot: string): void {
-  const model = loadModel(outputDir);
+export function generate(outputDir: string, _workspaceRoot: string, source: TrainingEvidenceSource = retainedCapture): void {
+  const raw = source.read(outputDir);
+  const model = raw === undefined ? undefined : buildModel(verifyTrainingInspectionEvidence(raw, TRAINING_EVIDENCE_RELATIVE));
   const toc = tableOfContents([
     { level: 1, title: 'Purpose' },
     { level: 1, title: 'Evidence Source' },
@@ -149,14 +266,8 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
 
   // Section 1: Purpose
   content += section(2, 'Purpose');
-  content += 'This Training Requirements Matrix reports the training requirements, obligations, completions and ';
-  content += 'verifications that the AccuraTrial training module holds for the study scope under validation. Training ensures that:\n\n';
-  content += '- Users understand the system\'s intended use and their responsibilities\n';
-  content += '- Users are qualified to perform their assigned tasks per 21 CFR Part 11 (11.10(i))\n';
-  content += '- Workforce members understand HIPAA security requirements for ePHI protection\n';
-  content += `- All training is documented per regulatory requirements: 21 CFR 11 and ${e6r3('training')}\n\n`;
-  content += 'Every requirement and status below is read from the training module\'s retained inspection capture, ';
-  content += 'not from a table maintained in this framework.\n\n';
+  content += `This matrix supports review of personnel qualification under 21 CFR 11.10(i) and ${e6r3('training')}. `;
+  content += 'The captured course catalog identifies role requirements within the retained scope. The obligation rows describe historical training records. An authorized reviewer determines whether a person is qualified for a particular duty.\n\n';
   content += hr();
 
   // Section 2: Evidence Source
@@ -194,12 +305,12 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     content += markdownTable(
       ['Role', ...model.courses.map(course => `${text(course.course_code)} v${text(course.version)}`)],
       model.roles.map(role => [`**${role}**`, ...model.courses.map(course =>
-        (Array.isArray(course.required_for_roles) && course.required_for_roles.map(text).includes(role) ? 'Required' : 'Not required'))]),
+        (Array.isArray(course.required_for_roles) && course.required_for_roles.map(text).includes(role) ? 'Required' : 'Role not listed'))]),
     );
     content += '\n';
     content += markdownTable(['Course', 'Name', 'Regulatory Reference', 'Passing Score', 'Validity (days)'],
       model.courses.map(course => [text(course.course_code), text(course.course_name), text(course.regulatory_reference) || 'none',
-        text(course.passing_score), text(course.validity_period_days) || 'no expiry']));
+        text(course.passing_score), text(course.validity_period_days) || 'Service default']));
     content += '\n';
   }
   content += hr();
@@ -208,15 +319,11 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += section(2, 'Obligation and Completion Status');
   if (!model) {
     content += NO_EVIDENCE;
-  } else if (!model.status.length) {
-    content += 'The capture contains no assigned obligation or role requirement for this scope.\n\n';
   } else {
-    content += `Counts are assigned obligations at the capture's observation time (${model.evidence.observedAt}). `;
-    content += 'Completed means the matching training record is completed; verified means it also carries a verification time; ';
-    content += 'overdue means an incomplete obligation past its due time.\n\n';
-    content += markdownTable(['Role', 'Course', 'Assigned', 'Completed', 'Verified', 'Overdue'],
-      model.status.map(row => [row.role, text(row.course.course_code), String(row.assigned), String(row.completed),
-        String(row.verified), String(row.overdue)]));
+    content += `At the training database cutoff (${model.evidence.capturedAt}), the capture contained **${model.status.length} assigned obligations** and **${model.withdrawn} withdrawn obligations**. Each assigned obligation has one row, including assignments to inactive courses. A learner can hold multiple obligations.\n\n`;
+    content += 'A recorded pass requires a matching assessment receipt, learner, course version, revision, certificate and validity period. Independent verification identifies a different person and a verification time between completion and capture. A late verification remains visible. Legacy summaries and conflicting records are unresolved.\n\n';
+    content += '**Current duty readiness: unverified.** This file contains separate training and native observations. The denominator for all staff who need training, current role and duty eligibility, required signatures, current material applicability, and the adequacy of the curriculum require the authorized training service and reviewed policy. The file hashes establish byte consistency. Trace the source to the authenticated inspection export and release under review before using these observations.\n\n';
+    if (model.status.length) content += markdownTable(['Obligation', 'Role', 'Course', 'Assigned version', 'Assigned revision', 'Evidence at capture', 'Timing at capture'], model.status);
     content += '\n';
   }
   content += hr();
@@ -249,9 +356,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += '6. **Expiration:** Date when refresher training is due\n\n';
 
   content += section(3, 'Record Retention');
-  content += '- Training records must be retained for the **duration of the employee\'s system access** plus **6 years** (per HIPAA 45 CFR 164.530(j)).\n';
-  content += '- If the system is used for clinical trials, training records must be retained for the longer of the HIPAA retention period or the applicable clinical trial record retention period (**15 years** per 21 CFR 312.62).\n';
-  content += '- Training records are regulated records subject to audit trail requirements.\n\n';
+  content += 'Apply the approved retention schedule for the record type, applicable predicate rules, sponsor agreements and any legal hold. Record the governing authority, trigger, accountable owner and retrieval controls.\n\n';
   content += hr();
 
   // Section 7: Refresher Training Schedule
@@ -261,7 +366,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   } else {
     content += 'Refresher intervals are each course\'s validity period in the training module:\n\n';
     content += markdownTable(['Course', 'Validity (days)'],
-      model.courses.map(course => [text(course.course_code), text(course.validity_period_days) || 'no expiry']));
+      model.courses.map(course => [text(course.course_code), text(course.validity_period_days) || 'Service default']));
     content += '\n';
   }
 

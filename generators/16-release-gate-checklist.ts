@@ -1,351 +1,196 @@
-import * as fs from 'fs';
-import * as path from 'path';
-import {
-  documentHeader,
-  markdownTable,
-  section,
-  approvalBlock,
-  tableOfContents,
-  hr,
-} from './helpers/markdown-writer';
-import { EvidenceStats, loadRunnerEvidence, RunnerResult, tryLoadEvidence } from './helpers/evidence-linker';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { OQ_CASE_IDS, OQ_NOT_AUTOMATED, OQ_SUITES, oqSuiteCaseIds } from '../config/oq-case-registry';
+import { canonicalJson, loadEvidence, RUN_INTERRUPTED, type EvidenceCategory, type EvidenceResult } from '../runners/evidence-capture';
+import { IQ_CASE_IDS, PQ_CASE_IDS } from '../config/qualification-case-ids';
+import { currentReleaseIdentity, releaseStamp } from '../runners/release-identity';
+import { PART11_MAPPINGS } from './helpers/compliance-mapping';
+import { approvalBlock, documentHeader, hr, markdownTable, section, tableOfContents } from './helpers/markdown-writer';
 
 const DOC_DATE = new Date().toISOString().split('T')[0];
 const DOC_YEAR = new Date().getFullYear();
+const sources = { IQ: 'iq', OQ: 'oq', PQ: 'pq', SEC: 'security', DR: 'dr' } as const;
 
-function evidenceStatus(stats: EvidenceStats): string {
-  if (stats.total === 0) return 'Pending';
-  if (stats.fail > 0) return 'FAIL';
-  return 'PASS';
+/** The checklist reads qualification evidence and document presence. Governance decisions are held by the eTMF. */
+export interface ReleaseGateEvidenceSource {
+  records(category: EvidenceCategory): readonly EvidenceResult[];
+  hasDocument(filename: string): boolean;
 }
 
-function docExists(outputDir: string, filename: string): boolean {
-  return fs.existsSync(path.join(outputDir, filename));
-}
-
-interface GateItem {
-  num: number;
+interface Gate {
   item: string;
-  evidence: string;
-  releaseBlocking: boolean;
-  statusFn: (outputDir: string, evidenceMap: Map<string, RunnerResult>) => string;
+  reference: string;
+  cases?: readonly string[];
+  wholeRun?: EvidenceCategory;
+  document?: string;
+  review?: string;
 }
 
-function checkTestCaseIds(ids: string[], evidenceMap: Map<string, RunnerResult>): string {
-  let anyTested = false;
-  let anyFailed = false;
-  let allPassed = true;
+function part11Cases(...sections: string[]): string[] {
+  return [...new Set(sections.flatMap(id => {
+    const mapping = PART11_MAPPINGS.find(entry => entry.section === id);
+    if (!mapping?.testCaseIds.length) throw new Error(`No test mapping for Part 11 section ${id}`);
+    return mapping.testCaseIds;
+  }))];
+}
 
-  for (const id of ids) {
-    const evidence = evidenceMap.get(id);
-    if (evidence) {
-      anyTested = true;
-      if (!evidence.passed) {
-        anyFailed = true;
-        allPassed = false;
+function oqSuite(number: number): string[] {
+  const suite = OQ_SUITES.find(entry => entry.suite === number);
+  if (!suite) throw new Error(`No OQ suite ${number} in the protocol registry`);
+  return oqSuiteCaseIds(suite);
+}
+
+const uniqueCases = (...lists: readonly (readonly string[])[]): string[] => [...new Set(lists.flat())];
+const gates: readonly Gate[] = [
+  { item: 'Regulatory scope documented', document: '01-applicability-assessment.md', reference: 'Approved intended use, boundaries and applicability', review: 'QA scope review' },
+  { item: 'Validation Plan approved', document: '02-validation-plan.md', reference: 'Controlled plan approval', review: 'Plan approval' },
+  { item: 'User Requirements approved', document: '03-user-requirements-spec.md', reference: 'Controlled requirements approval', review: 'URS approval' },
+  { item: 'Functional Requirements approved', document: '04-functional-requirements-spec.md', reference: 'Controlled specification approval', review: 'FRS approval' },
+  { item: 'Risk Assessment approved', document: '05-risk-assessment.md', reference: 'Controlled risk assessment approval', review: 'Risk assessment approval' },
+  { item: 'Traceability Matrix complete', document: '06-traceability-matrix.md', reference: 'Disposition of every applicable requirement and test', review: 'Traceability review' },
+  { item: 'IQ passed', reference: '07-iq-protocol.md and the IQ case registry', cases: IQ_CASE_IDS, wholeRun: 'iq' },
+  { item: 'OQ passed', reference: '08-oq-protocol.md and the OQ case registry', cases: OQ_CASE_IDS, wholeRun: 'oq',
+    review: `Separate execution and QA disposition for ${[...OQ_NOT_AUTOMATED].join(', ')} and applicable manual cases` },
+  { item: 'PQ/UAT passed', reference: '09-pq-protocol.md, native PQ and witnessed manual/UI protocol', cases: ['PQ-000', ...PQ_CASE_IDS], wholeRun: 'pq',
+    review: 'PQM-001 through PQM-022 and signed intended-use UAT or approved scope dispositions' },
+  { item: 'Critical/High deviations closed', document: '10-deviation-log.md', reference: 'Controlled deviation log and dispositions', review: 'QA deviation disposition' },
+  { item: 'CAPA records closed (if any)', document: '11-capa-records.md', reference: 'Approved closure and effectiveness records', review: 'QA CAPA disposition' },
+  { item: 'Audit trails tested', reference: 'OQ audit suite, signature and correction audits, and §11.10(e) checks',
+    cases: uniqueCases(oqSuite(3), ['OQ-042', 'OQ-044'], part11Cases('11.10(e)')) },
+  { item: 'Access controls tested', reference: 'OQ authentication and access suites and §11.10(d), (g) checks',
+    cases: uniqueCases(oqSuite(1), oqSuite(2), part11Cases('11.10(d)', '11.10(g)')) },
+  { item: 'E-signatures tested', reference: 'OQ signature suite, manifestation, linkage, signer identity and authentication',
+    cases: uniqueCases(oqSuite(4), part11Cases('11.50', '11.70', '11.100', '11.200')) },
+  { item: 'Record export tested', reference: 'Audit CSV, data CSV, printed record and native source-row readback', cases: [...part11Cases('11.10(b)'), 'PQ-035'] },
+  { item: 'Backup/restore tested', reference: '09-pq-protocol.md (PQM-021, PQM-022) and DR-005', wholeRun: 'dr',
+    review: 'Witnessed backup and restore, reconciliation against the source and QA review of the recovery evidence' },
+  { item: 'HIPAA safeguards documented', document: '14-hipaa-assessment.md', reference: 'Reviewed safeguards and applicability', review: 'Safeguard review' },
+  { item: 'Required SOPs approved', document: '13-sop-gap-analysis.md', reference: 'Effective controlled SOP revisions', review: 'SOP approval and gap closure' },
+  { item: 'Required training complete', document: '15-training-matrix.md', reference: 'Current qualification for required personnel and duties', review: 'Training census and qualification review' },
+  { item: 'Validation Summary Report approved', document: '12-validation-summary.md', reference: 'QA approval bound to the release package', review: 'Summary approval' },
+  { item: 'Production release under change control', reference: 'SOP-005 change record for this release', review: 'Authorized change and disposition' },
+  { item: 'Part 11 technical control suite tested', reference: 'OQ suite 7 and its separate execution records', cases: oqSuite(7),
+    review: `Separate execution and QA disposition for ${[...OQ_NOT_AUTOMATED].join(', ')}` },
+  { item: 'Security testing passed', reference: 'Security protocol SEC-001 through SEC-010', wholeRun: 'security',
+    cases: Array.from({ length: 10 }, (_, index) => `SEC-${String(index + 1).padStart(3, '0')}`),
+    review: 'Witnessed SEC-002 browser verification' },
+  { item: 'Password controls verified (expiration, history, lockout)', reference: 'Mapped §11.300 checks and OQ-056 password-age observation', cases: [...part11Cases('11.300'), 'OQ-056'],
+    review: 'Evidence that expiry is enforced at the configured boundary' },
+];
+
+type GateStatus = 'PASS' | 'FAIL' | 'Incomplete' | 'Pending';
+interface GateResult { status: GateStatus; detail: string }
+interface QualificationEvidence {
+  byCase: Map<string, EvidenceResult>;
+  unresolvedByCategory: Map<EvidenceCategory, EvidenceResult[]>;
+  releaseConflict: boolean;
+}
+
+function caseState(row: EvidenceResult): 'passed' | 'failed' | 'pending' {
+  if (row.captureError !== undefined || row.outcomeCode === 'IQ_CHECK_ERROR' || row.testCaseId.endsWith('-RUN-INTERRUPTED')) return 'failed';
+  if (row.method === 'MANUAL') return 'pending';
+  if (row.method === 'CONTRACT') {
+    if (row.outcomeCode === RUN_INTERRUPTED || row.outcomeCode === 'OQ_SUITE_NOT_SELECTED') return 'pending';
+    // TA3 stamps CONTRACT and a reason when a request could not reach the intended check.
+    if (!row.passed && !row.outcomeCode && row.responseStatus >= 400) return 'failed';
+    if (!row.passed || row.responseStatus === 0 && row.responseBody === null) return 'pending';
+  }
+  return row.passed ? 'passed' : 'failed';
+}
+
+function readQualification(source: ReleaseGateEvidenceSource): QualificationEvidence {
+  const byCase = new Map<string, EvidenceResult>();
+  const unresolvedByCategory = new Map<EvidenceCategory, EvidenceResult[]>();
+  const releases = new Set<string>();
+  const target = currentReleaseIdentity();
+  if (target) releases.add(canonicalJson(releaseStamp(target), 'release stamp'));
+  for (const [prefix, category] of Object.entries(sources)) {
+    const records = source.records(category);
+    unresolvedByCategory.set(category, records.filter(record => caseState(record) !== 'passed'));
+    for (const record of records) {
+      // Supplemental and legacy records (such as PQM-021 in pq) may accompany a runner category.
+      const recordedPrefix = record.testCaseId.split('-')[0];
+      if (Object.prototype.hasOwnProperty.call(sources, recordedPrefix) && recordedPrefix !== prefix) {
+        throw new Error(`Case ${record.testCaseId} belongs outside ${category} evidence.`);
       }
-    } else {
-      allPassed = false;
+      if (byCase.has(record.testCaseId)) throw new Error(`Duplicate qualification test case: ${record.testCaseId}`);
+      byCase.set(record.testCaseId, record);
+      if (record.releaseUnderTest) releases.add(canonicalJson(record.releaseUnderTest, 'release stamp'));
     }
   }
-
-  if (!anyTested) return 'Pending';
-  if (anyFailed) return 'FAIL';
-  if (allPassed) return 'PASS';
-  return 'Partial';
+  return { byCase, unresolvedByCategory, releaseConflict: releases.size > 1 };
 }
 
-function buildGateItems(): GateItem[] {
-  return [
-    {
-      num: 1,
-      item: 'Regulatory scope documented',
-      evidence: '01-applicability-assessment.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '01-applicability-assessment.md') ? 'Generated' : 'Pending',
-    },
-    {
-      num: 2,
-      item: 'Validation Plan approved',
-      evidence: '02-validation-plan.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '02-validation-plan.md') ? 'Generated' : 'Pending',
-    },
-    {
-      num: 3,
-      item: 'User Requirements approved',
-      evidence: '03-user-requirements-spec.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '03-user-requirements-spec.md') ? 'Generated' : 'Pending',
-    },
-    {
-      num: 4,
-      item: 'Functional Requirements approved',
-      evidence: '04-functional-requirements-spec.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '04-functional-requirements-spec.md') ? 'Generated' : 'Pending',
-    },
-    {
-      num: 5,
-      item: 'Risk Assessment approved',
-      evidence: '05-risk-assessment.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '05-risk-assessment.md') ? 'Generated' : 'Pending',
-    },
-    {
-      num: 6,
-      item: 'Traceability Matrix complete',
-      evidence: '06-traceability-matrix.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '06-traceability-matrix.md') ? 'Generated' : 'Pending',
-    },
-    {
-      num: 7,
-      item: 'IQ passed',
-      evidence: '07-iq-protocol.md + evidence/iq/',
-      releaseBlocking: true,
-      statusFn: (dir) => evidenceStatus(tryLoadEvidence(dir, 'iq')),
-    },
-    {
-      num: 8,
-      item: 'OQ passed',
-      evidence: '08-oq-protocol.md + evidence/oq/',
-      releaseBlocking: true,
-      statusFn: (dir) => evidenceStatus(tryLoadEvidence(dir, 'oq')),
-    },
-    {
-      num: 9,
-      item: 'PQ/UAT passed',
-      evidence: '09-pq-protocol.md + evidence/pq/',
-      releaseBlocking: true,
-      statusFn: (dir) => evidenceStatus(tryLoadEvidence(dir, 'pq')),
-    },
-    {
-      num: 10,
-      item: 'Critical/High deviations closed',
-      evidence: '10-deviation-log.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '10-deviation-log.md') ? 'Pending — Requires manual review' : 'Pending',
-    },
-    {
-      num: 11,
-      item: 'CAPA records closed (if any)',
-      evidence: '11-capa-records.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '11-capa-records.md') ? 'Pending — Requires manual review' : 'Pending',
-    },
-    {
-      num: 12,
-      item: 'Audit trails tested',
-      evidence: 'OQ evidence — audit trail test cases',
-      releaseBlocking: true,
-      statusFn: (_dir, em) => checkTestCaseIds(
-        ['OQ-023', 'OQ-024', 'OQ-025', 'OQ-026', 'OQ-027', 'OQ-028', 'OQ-029', 'OQ-030', 'OQ-031', 'OQ-032', 'OQ-042', 'OQ-044'], em,
-      ),
-    },
-    {
-      num: 13,
-      item: 'Access controls tested',
-      evidence: 'OQ evidence — RBAC and authentication test cases',
-      releaseBlocking: true,
-      statusFn: (_dir, em) => checkTestCaseIds(
-        ['OQ-001', 'OQ-002', 'OQ-003', 'OQ-005', 'OQ-006', 'OQ-008', 'OQ-009', 'OQ-010', 'OQ-011', 'OQ-012', 'OQ-013', 'OQ-014', 'OQ-015', 'OQ-016', 'OQ-017', 'OQ-018', 'OQ-019', 'OQ-020', 'OQ-021', 'OQ-022'], em,
-      ),
-    },
-    {
-      num: 14,
-      item: 'E-signatures tested',
-      evidence: 'OQ evidence — e-signature test cases',
-      releaseBlocking: true,
-      statusFn: (_dir, em) => checkTestCaseIds(
-        ['OQ-033', 'OQ-034', 'OQ-035', 'OQ-036', 'OQ-037', 'OQ-038', 'OQ-039', 'OQ-040', 'OQ-041', 'OQ-042'], em,
-      ),
-    },
-    {
-      num: 15,
-      item: 'Record export tested',
-      evidence: 'OQ evidence — export test cases',
-      releaseBlocking: true,
-      statusFn: (_dir, em) => checkTestCaseIds(
-        ['OQ-045', 'OQ-047', 'OQ-048', 'OQ-049', 'PQ-020'], em,
-      ),
-    },
-    {
-      num: 16,
-      item: 'Backup/restore tested',
-      evidence: 'PQ evidence — backup/restore test cases',
-      releaseBlocking: true,
-      statusFn: (_dir, em) => checkTestCaseIds(
-        ['PQ-021', 'PQ-022', 'IQ-026', 'IQ-027', 'IQ-028'], em,
-      ),
-    },
-    {
-      num: 17,
-      item: 'HIPAA safeguards documented',
-      evidence: '14-hipaa-assessment.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '14-hipaa-assessment.md') ? 'Generated' : 'Pending',
-    },
-    {
-      num: 18,
-      item: 'Required SOPs approved',
-      evidence: '13-sop-gap-analysis.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '13-sop-gap-analysis.md') ? 'Generated — Gaps require review' : 'Pending',
-    },
-    {
-      num: 19,
-      item: 'Required training complete',
-      evidence: '15-training-matrix.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '15-training-matrix.md') ? 'Generated — Completion pending' : 'Pending',
-    },
-    {
-      num: 20,
-      item: 'Validation Summary Report approved',
-      evidence: '12-validation-summary.md',
-      releaseBlocking: true,
-      statusFn: (dir) => docExists(dir, '12-validation-summary.md') ? 'Generated — Approval pending' : 'Pending',
-    },
-    {
-      num: 21,
-      item: 'Production release under change control',
-      evidence: 'SOP-005: Change Control Management',
-      releaseBlocking: true,
-      statusFn: () => 'Pending',
-    },
-    {
-      num: 22,
-      item: 'Part 11 compliance controls tested',
-      evidence: 'OQ evidence — Part 11 compliance test cases (OQ-056 to OQ-075)',
-      releaseBlocking: true,
-      statusFn: (_dir, em) => checkTestCaseIds(
-        ['OQ-056', 'OQ-057', 'OQ-058', 'OQ-059', 'OQ-060', 'OQ-061', 'OQ-062', 'OQ-063', 'OQ-064', 'OQ-065', 'OQ-066', 'OQ-067', 'OQ-068', 'OQ-069', 'OQ-070'], em,
-      ),
-    },
-    {
-      num: 23,
-      item: 'Security testing passed',
-      evidence: 'Security evidence — OWASP test cases (SEC-001 to SEC-010)',
-      releaseBlocking: true,
-      statusFn: (_dir, em) => checkTestCaseIds(
-        ['SEC-001', 'SEC-002', 'SEC-003', 'SEC-004', 'SEC-005', 'SEC-006', 'SEC-007', 'SEC-008', 'SEC-009', 'SEC-010'], em,
-      ),
-    },
-    {
-      num: 24,
-      item: 'Password controls verified (expiration, history, lockout)',
-      evidence: 'OQ evidence — §11.300 test cases',
-      releaseBlocking: true,
-      statusFn: (_dir, em) => checkTestCaseIds(
-        ['OQ-056', 'OQ-057', 'OQ-066'], em,
-      ),
-    },
-  ];
-}
-
-export function generate(outputDir: string, _workspaceRoot: string): void {
-  const gateItems = buildGateItems();
-  const evidenceMap = loadRunnerEvidence(outputDir);
-
-  const toc = tableOfContents([
-    { level: 1, title: 'Purpose' },
-    { level: 1, title: 'Release Gate Checklist' },
-    { level: 1, title: 'Release Decision' },
-    { level: 1, title: 'Approval Signatures' },
-  ]);
-
-  let content = '';
-
-  content += documentHeader({
-    title: 'Release Gate Checklist',
-    documentId: `RGC-${DOC_YEAR}-001`,
-    version: '1.0',
-    date: DOC_DATE,
-    system: 'AccuraTrial Electronic Data Capture System',
-    classification: 'Confidential — Regulatory',
-  });
-
-  content += toc + '\n';
-  content += hr();
-
-  // Section 1: Purpose
-  content += section(2, 'Purpose');
-  content += 'This Release Gate Checklist is the **final go/no-go decision document** for releasing the ';
-  content += 'AccuraTrial EDC System to production use. Every item marked as "Release-Blocking" must achieve ';
-  content += 'a status of PASS or have an approved risk acceptance before the system can be released.\n\n';
-  content += 'This checklist is completed after all validation activities (IQ, OQ, PQ) are finished and all ';
-  content += 'supporting documentation is reviewed and approved.\n\n';
-  content += hr();
-
-  // Section 2: Release Gate Checklist
-  content += section(2, 'Release Gate Checklist');
-
-  const rows: string[][] = gateItems.map((item) => {
-    const status = item.statusFn(outputDir, evidenceMap);
-    return [
-      String(item.num),
-      item.item,
-      status,
-      item.evidence,
-      item.releaseBlocking ? '**Yes**' : 'No',
-    ];
-  });
-
-  content += markdownTable(
-    ['#', 'Gate Item', 'Status', 'Evidence / Reference', 'Release-Blocking?'],
-    rows,
-  );
-  content += '\n';
-
-  // Summary counts
-  const passCount = rows.filter((r) => r[2] === 'PASS' || r[2] === 'Generated').length;
-  const failCount = rows.filter((r) => r[2] === 'FAIL').length;
-  const pendingCount = rows.filter((r) => r[2].startsWith('Pending')).length;
-
-  content += section(3, 'Gate Status Summary');
-  content += markdownTable(
-    ['Status', 'Count'],
-    [
-      ['PASS / Generated', String(passCount)],
-      ['FAIL', String(failCount)],
-      ['Pending', String(pendingCount)],
-      ['Total Gate Items', String(gateItems.length)],
-    ],
-  );
-  content += '\n';
-
-  if (failCount > 0) {
-    content += '> **WARNING:** One or more gate items have FAILED. The system **cannot** be released until all ';
-    content += 'release-blocking items are resolved or have approved risk acceptances.\n\n';
+function evaluate(gate: Gate, source: ReleaseGateEvidenceSource, evidence: QualificationEvidence): GateResult {
+  const ids = gate.cases ?? [];
+  const detail: string[] = [];
+  let passed = 0;
+  const failures: string[] = [];
+  const outstanding: string[] = [];
+  let missingStamp = false;
+  for (const id of ids) {
+    const row = evidence.byCase.get(id);
+    const state = row && caseState(row);
+    if (row && state === 'passed') {
+      passed++;
+      if (!row.releaseUnderTest) missingStamp = true;
+    } else if (!row || state === 'pending') {
+      outstanding.push(id);
+    } else {
+      failures.push(id);
+    }
   }
-  content += hr();
+  // A complete case census still cannot clear a failed setup, session, cleanup or interrupted run.
+  if (gate.wholeRun) {
+    for (const row of evidence.unresolvedByCategory.get(gate.wholeRun) ?? []) {
+      if (ids.includes(row.testCaseId)) continue;
+      if (caseState(row) === 'failed') failures.push(row.testCaseId);
+      else outstanding.push(row.testCaseId);
+    }
+  }
+  if (ids.length) detail.push(`${passed} of ${ids.length} required runner cases passed`);
+  if (failures.length) detail.push(`Failed: ${failures.join(', ')}`);
+  if (outstanding.length) detail.push(`${outstanding.length} missing, unexecuted or awaiting manual evidence`);
+  if (missingStamp) detail.push('Release identity missing on passing evidence');
+  if (evidence.releaseConflict && ids.length) detail.push('Conflicting release or framework identities');
+  if (gate.document) detail.push(source.hasDocument(gate.document) ? 'Document generated' : 'Document missing');
+  if (gate.review) detail.push(`${gate.review} requires controlled evidence`);
+  let status: GateStatus = 'PASS';
+  if (failures.length) status = 'FAIL';
+  else if (outstanding.length || missingStamp || evidence.releaseConflict && ids.length) status = passed ? 'Incomplete' : 'Pending';
+  else if (gate.review) status = 'Pending';
+  return { status, detail: detail.join('. ') };
+}
 
-  // Section 3: Release Decision
-  content += section(2, 'Release Decision');
-  content += 'Based on the gate checklist above, the following release decision is made:\n\n';
-  content += '- [ ] **GO** — All release-blocking gate items have passed or have approved risk acceptances. ';
-  content += 'The system is approved for production release.\n\n';
-  content += '- [ ] **NO-GO** — One or more release-blocking gate items have not been satisfied. ';
-  content += 'The system must not be released until all blocking items are resolved.\n\n';
-  content += '- [ ] **CONDITIONAL GO** — The system may be released with the following conditions and risk acceptances:\n\n';
-  content += '  | Condition | Risk Acceptance Rationale | Approved By | Date |\n';
-  content += '  |-----------|--------------------------|-------------|------|\n';
-  content += '  | | | | |\n';
-  content += '  | | | | |\n\n';
-
-  content += '> **Instructions:** Check ONE box above. If "CONDITIONAL GO" is selected, document all conditions ';
-  content += 'and obtain formal risk acceptance from the System Owner.\n\n';
-  content += hr();
-
-  // Approval Signatures
-  content += approvalBlock([
-    'Quality Assurance Lead',
-    'Project Manager',
-    'System Owner',
+export function generate(outputDir: string, _workspaceRoot: string, source: ReleaseGateEvidenceSource = {
+  records: category => loadEvidence(outputDir, category),
+  hasDocument: file => fs.existsSync(path.join(outputDir, file)),
+}): void {
+  const evidence = readQualification(source);
+  const results = gates.map(gate => evaluate(gate, source, evidence));
+  let content = documentHeader({
+    title: 'Release Gate Checklist', documentId: `RGC-${DOC_YEAR}-001`, version: '1.0', date: DOC_DATE,
+    system: 'AccuraTrial Electronic Data Capture System', classification: 'Confidential — Regulatory',
+  });
+  content += tableOfContents(['Purpose', 'Release Gate Checklist', 'Release Decision', 'Approval Signatures'].map(title => ({ level: 1, title }))) + '\n' + hr();
+  content += section(2, 'Purpose');
+  content += 'QA uses this checklist to review the declared release and its intended uses. A test gate passes when its required cases have passing evidence for the same release. The full protocol census includes suites omitted from a run. QA records justified exclusions, witnessed manual results, deviations, risk acceptances and approvals in the controlled release record.\n\n';
+  content += section(2, 'Release Gate Checklist');
+  content += markdownTable(['#', 'Gate Item', 'Status', 'Evidence / Reference', 'Release-Blocking?'], gates.map((gate, index) => [
+    String(index + 1), gate.item, results[index].status,
+    [gate.document, gate.reference, gate.cases && !gate.wholeRun ? gate.cases.join(', ') : '', results[index].detail].filter(Boolean).join('. '), '**Yes**',
+  ]));
+  content += '\n' + section(3, 'Gate Status Summary');
+  const statuses: GateStatus[] = ['PASS', 'FAIL', 'Incomplete', 'Pending'];
+  content += markdownTable(['Status', 'Count'], [
+    ...statuses.map(status => [status, String(results.filter(result => result.status === status).length)]),
+    ['Total Gate Items', String(gates.length)],
   ]);
-
+  const open = results.filter(result => result.status !== 'PASS').length;
+  content += `\n**Release disposition:** ${open} gate(s) require controlled disposition. QA records the decision for this package in the eTMF.\n\n`;
+  content += hr() + section(2, 'Release Decision');
+  content += 'Review each open gate against the approved plan. Record the case or requirement, evidence reference, reason, impact, responsible approver and date for every disposition. Record the authorized release decision, any conditions and the exact package manifest in the controlled change record and eTMF.\n\n';
+  content += approvalBlock(['Quality Assurance Lead', 'Project Manager', 'System Owner']);
   content += '\n---\n*End of Document*\n';
-
   fs.writeFileSync(path.join(outputDir, '16-release-gate-checklist.md'), content);
 }

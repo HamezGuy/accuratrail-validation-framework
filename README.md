@@ -467,10 +467,13 @@ tables with the item that owns each).
 `15-training-matrix.md` is generated from the training module's own
 `training-inspection-evidence/1` capture. Pass it with
 `--training-evidence C:/path/to/capture.json`; the file is checked (contract,
-completeness, every row's SHA-256) and retained as
-`evidence/training/training-inspection-evidence.json`. The matrix shows each
-course's required roles, assigned, completed, verified and overdue obligations
-per role, refresher intervals and the module's own gaps. Without a capture the
+the thirteen-store census, row, table and producer-body hashes) and retained as
+`evidence/training/training-inspection-evidence.json`. Each assigned obligation is
+shown at the training database cutoff, including inactive courses and evidence gaps.
+A pass is linked to the recorded assessment, exact revision, certificate, expiry
+and separate verification when present. The capture does not establish the current
+staff denominator, duty readiness, source authenticity or signatory approval.
+Confirm its custody against the authenticated inspection export. Without a capture the
 document says so and shows no requirement table.
 
 `config/tests-live-mapping.ts` feeds the traceability matrix's "Live Workflow
