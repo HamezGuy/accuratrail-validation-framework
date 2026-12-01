@@ -89,6 +89,9 @@ interface QualificationEvidence {
 function caseState(row: EvidenceResult): 'passed' | 'failed' | 'pending' {
   if (row.captureError !== undefined || row.outcomeCode === 'IQ_CHECK_ERROR' || row.testCaseId.endsWith('-RUN-INTERRUPTED')) return 'failed';
   if (row.method === 'MANUAL') return 'pending';
+  // Negative authorization checks can legitimately pass at 401/403. An absent HTTP response cannot.
+  if (/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/i.test(row.method)
+    && (!Number.isInteger(row.responseStatus) || row.responseStatus < 100 || row.responseStatus > 599)) return 'failed';
   if (row.method === 'CONTRACT') {
     if (row.outcomeCode === RUN_INTERRUPTED || row.outcomeCode === 'OQ_SUITE_NOT_SELECTED') return 'pending';
     // TA3 stamps CONTRACT and a reason when a request could not reach the intended check.
@@ -127,12 +130,14 @@ function restrictedEvidence(rows: readonly EvidenceResult[]): string[] {
   const run = currentEvidenceMarking();
   let development = run?.retained === false;
   let synthetic = run?.synthetic === true;
+  const stamps = new Set<string>();
   const pending = [...rows];
   const seen = new Set<EvidenceResult>();
   while (pending.length) {
     const row = pending.pop()!;
     if (!row || seen.has(row)) continue;
     seen.add(row);
+    if (row.releaseUnderTest) stamps.add(canonicalJson(row.releaseUnderTest, 'supporting release stamp'));
     development ||= row.retention === DEVELOPMENT_RUN_NOTICE;
     synthetic ||= row.synthetic === true;
     if (Array.isArray(row.relatedEvidence)) {
@@ -140,6 +145,8 @@ function restrictedEvidence(rows: readonly EvidenceResult[]): string[] {
     }
   }
   const reasons: string[] = [];
+  if (stamps.size > 1) reasons.push('Conflicting release identities in supporting exchanges');
+  if (currentReleaseIdentity()?.framework.dirty === true) reasons.push('Framework checkout has uncommitted changes');
   if (development) reasons.push(DEVELOPMENT_RUN_NOTICE);
   if (synthetic) reasons.push('Synthetic engineering evidence requires separate release qualification');
   return reasons;

@@ -83,9 +83,11 @@ test('ambiguous or internally inconsistent evidence from a source cannot clear a
   ]) assert.equal(status(report(t, { iq: [manual, ...remaining] }), 'IQ passed'), 'Incomplete');
   for (const failed of [
     row('IQ-001', { passed: true, captureError: 'Fixture capture failed' }),
+    row('IQ-001', { passed: true, responseStatus: 0 }),
     row('IQ-001', { method: 'CONTRACT', responseStatus: 500, passed: false }),
     row('IQ-001', { method: 'CONTRACT', responseStatus: 0, passed: false, outcomeCode: 'IQ_CHECK_ERROR' }),
   ]) assert.equal(status(report(t, { iq: [failed, ...remaining] }), 'IQ passed'), 'FAIL');
+  assert.equal(status(report(t, { iq: [row('IQ-001', { responseStatus: 401 }), ...remaining] }), 'IQ passed'), 'PASS');
   assert.throws(() => report(t, { iq: [row('IQ-001'), row('IQ-001')] }), /Duplicate qualification test case/);
 });
 
@@ -98,6 +100,7 @@ test('export needs the PDF, audit, CSV and native source evidence from the same 
   assert.equal(status(report(t, { oq, pq: [legacy] }), 'Record export tested'), 'Incomplete');
   const other = releaseStamp(releaseIdentityFromInputs({ api: 'd'.repeat(40), ui: 'b'.repeat(40), core: 'c'.repeat(40) }));
   assert.equal(status(report(t, { oq, pq: [row('PQ-035', { releaseUnderTest: other })] }), 'Record export tested'), 'Incomplete');
+  assert.equal(status(report(t, { oq, pq: [row('PQ-035', { relatedEvidence: [row('SOURCE-EXCHANGE', { releaseUnderTest: other })] })] }), 'Record export tested'), 'Incomplete');
   assert.throws(() => report(t, { oq: [...oq, row('PQ-035')] }), /belongs outside oq evidence/);
 });
 

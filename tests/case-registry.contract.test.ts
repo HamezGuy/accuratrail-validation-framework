@@ -213,6 +213,25 @@ test('training matrix distinguishes missing, expired, stale and inconsistent rec
   }
 });
 
+test('internally contradictory retained grades cannot qualify a learner even when all evidence hashes match', t => {
+  const directory = workspace(t);
+  for (const inconsistent of ['score', 'options', 'answer', 'requestHash', 'question']) {
+    const stores = trainingStores(), record = stores.acc_training_records[0], event = stores.acc_training_record_history[0];
+    const {hash: _, ...receipt} = event.assessment as FixtureRow;
+    const [grade] = receipt.grades as FixtureRow[];
+    if (inconsistent === 'score') { (receipt.result as FixtureRow).score = 90; record.score = 90; }
+    if (inconsistent === 'options') grade.correctOptions = [1];
+    if (inconsistent === 'answer') (receipt.answers as FixtureRow[])[0].selectedOptions = [1];
+    if (inconsistent === 'question') grade.questionId = 3;
+    if (inconsistent === 'requestHash') receipt.requestHash = event.request_hash = 'a'.repeat(64);
+    const hash = fixtureDigest(receipt);
+    event.assessment = {...receipt, hash};
+    (record.assessment_receipt as FixtureRow).hash = hash;
+    generateTrainingMatrix(directory, directory, {read: () => JSON.stringify(capture(stores))});
+    assert.match(fs.readFileSync(path.join(directory, '15-training-matrix.md'), 'utf8'), /Assessment receipt conflicts with learner record/);
+  }
+});
+
 test('training matrix refuses mismatched census, table, body, row and duplicate identities', t => {
   const tamper = capture();
   tamper.tables[0].rows[0].nativeJson = '{}';

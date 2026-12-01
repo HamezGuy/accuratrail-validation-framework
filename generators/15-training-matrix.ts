@@ -123,6 +123,34 @@ const text = (value: unknown): string => (value === null || value === undefined 
 interface AssessmentStatus { description: string; verifiedAt?: number; unresolved?: boolean }
 const pair = (learner: unknown, course: unknown): string => `${learner}/${course}`;
 
+/** Check the arithmetic and links inside the producer's retained exact-option-set/1 receipt. */
+function consistentGrades(receipt: Row, result: Row): boolean {
+  if (!Array.isArray(receipt.answers) || !Array.isArray(receipt.grades) || receipt.grades.length === 0) return false;
+  const answers = new Map<number, number[]>();
+  const orderedOptions = (value: unknown): value is number[] => Array.isArray(value)
+    && value.every((option, i) => Number.isSafeInteger(option) && option >= 0 && (!i || option > value[i - 1]));
+  for (const answer of receipt.answers) {
+    if (!isRecord(answer) || !positive(answer.questionId) || answers.has(answer.questionId) || !orderedOptions(answer.selectedOptions)) return false;
+    answers.set(answer.questionId, answer.selectedOptions);
+  }
+  const ids = new Set<number>();
+  let correct = 0;
+  for (const grade of receipt.grades) {
+    if (!isRecord(grade) || !positive(grade.questionId) || ids.has(grade.questionId)
+      || !orderedOptions(grade.selectedOptions) || !orderedOptions(grade.correctOptions) || !grade.correctOptions.length) return false;
+    ids.add(grade.questionId);
+    if (digest(answers.get(grade.questionId) ?? []) !== digest(grade.selectedOptions)) return false;
+    const matched = digest(grade.selectedOptions) === digest(grade.correctOptions);
+    if (grade.correct !== matched) return false;
+    if (matched) correct++;
+  }
+  return [...answers.keys()].every(id => ids.has(id)) && result.correctAnswers === correct
+    && result.totalQuestions === ids.size && result.score === Math.round(correct / ids.size * 100)
+    && receipt.requestHash === digest({schemaVersion: 'training-quiz-request/1', userId: receipt.actorUserId,
+      courseId: receipt.courseId, contentRevision: receipt.contentRevision, recordId: receipt.recordId, cycleId: receipt.cycleId,
+      requestId: receipt.requestId, answers: [...answers].sort(([a], [b]) => a - b).map(([questionId, selectedOptions]) => ({questionId, selectedOptions}))});
+}
+
 function uniqueIndex(rows: Row[], key: (row: Row) => unknown, label: string): Map<unknown, Row> {
   const entries = new Map<unknown, Row>();
   for (const row of rows) {
@@ -170,7 +198,7 @@ function assessmentStatus(obligation: Row, course: Row, record: Row | undefined,
     || receipt.actorUserId !== obligation.user_id || receipt.recordId !== record.id || receipt.courseId !== course.id
     || receipt.cycleId !== ref.cycleId || receipt.attemptNumber !== ref.attemptNumber || ref.attemptNumber !== record.attempts
     || receipt.contentRevision !== obligation.content_revision || receipt.courseVersion !== obligation.course_version
-    || instant(receipt.assessedAt) !== completed || !isRecord(result) || result.passed !== true
+    || instant(receipt.assessedAt) !== completed || !isRecord(result) || result.passed !== true || !consistentGrades(receipt, result)
     || !positive(result.totalQuestions) || receipt.grades.length !== result.totalQuestions
     || !positive(result.correctAnswers) || result.correctAnswers > result.totalQuestions
     || typeof result.score !== 'number' || result.score !== record.score || typeof course.passing_score !== 'number'
