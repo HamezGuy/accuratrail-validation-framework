@@ -5,12 +5,13 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { spawnSync } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import { defaultPlatformRoot, defaultWorkspaceRoot, resolveFrontendRoot, resolveLibreclinicaApiRoot, resolveTrainingModuleRoot } from '../collectors/workspace-paths';
 import { buildPlatformSummary } from '../generators/22-platform-validation-summary';
 import { SYSTEM_INFO } from '../config/system-info';
 import { TA3_INSPECTION_COVERAGE } from '../config/ta3-inspection-coverage';
-import { checkDeadSettings, checkSoftwareInstallation, checkVendoredReceipts, declaredMajor, SHARED_TYPES_VERIFIER } from '../runners/iq-runner';
+import { checkDeadSettings, checkSoftwareInstallation, checkVendoredReceipts, declaredMajor, run as runIq, SHARED_TYPES_VERIFIER } from '../runners/iq-runner';
+import { currentReleaseIdentity, observedComponentTuple, observeTargetVersion, releaseIdentityFromInputs, setReleaseIdentity } from '../runners/release-identity';
 import { EDC_SIGNATURE_MEANINGS, RECIPIENT_ROLE_NAMES, ta3LedgerProblems, TA3_LEDGER_REQUIRED } from '../runners/oq-ta3-runner';
 import { RECIPIENT_ROLES } from '../runners/ta3-oq-plan';
 import { DEVIATION_MACHINE_CLASSES, DEVIATION_RECONSTRUCTION_ENTRY, TA3_PQ_CASES } from '../config/ta3-pq-cases';
@@ -98,6 +99,51 @@ test('on the real trees IQ-005, IQ-006 and IQ-008 pass for the API, the UI and t
   const consumers = (results.find(entry => entry.testCaseId === 'IQ-008')!.responseBody as { consumers: Array<{ name: string; root: string; verified: boolean }> }).consumers;
   assert.deepEqual(consumers.map(entry => [entry.name, entry.root, entry.verified]),
     [['api', edc, true], ['ui', ui, true], ['validation-framework', root, true]]);
+});
+
+test('served native API image observation flows into IQ-036 and leaves unobserved components unqualified', async t => {
+  let cleanDirectory: () => void;
+  const cwd = temporaryDirectory({after: cleanup => { cleanDirectory = cleanup; }}, 'accura-native-app-');
+  const child = fork(path.join(__dirname, 'fixtures', 'native-health.cjs'), [resolveLibreclinicaApiRoot(defaultWorkspaceRoot())], {
+    cwd, execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  const previous = currentReleaseIdentity();
+  t.after(async () => {
+    setReleaseIdentity(previous);
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise(resolve => child.once('exit', resolve));
+      child.kill();
+      await exited;
+    }
+    cleanDirectory();
+  });
+  const port = await new Promise<number>((resolve, reject) => {
+    const deadline = setTimeout(() => reject(new Error('Native /health fixture did not start')), 120_000);
+    child.once('error', error => { clearTimeout(deadline); reject(error); });
+    child.once('exit', code => {
+      clearTimeout(deadline);
+      reject(new Error('Native /health fixture exited with code ' + code));
+    });
+    child.once('message', message => {
+      clearTimeout(deadline);
+      const port = (message as {port?: number}).port;
+      if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) reject(new Error('Unexpected native service address'));
+      else resolve(port);
+    });
+  });
+  const base = 'http://127.0.0.1:' + port;
+  const api = 'sha256:' + 'a'.repeat(64);
+  const expected = {api, ui: '1'.repeat(40), core: 'none', training: 'none'};
+  const observed = await observeTargetVersion(releaseIdentityFromInputs(expected), base);
+  assert.deepEqual(observed.target?.release, {api});
+  assert.equal(observedComponentTuple(observed), 'missing');
+  setReleaseIdentity(observed);
+  const rows = await runIq(temporaryDirectory(t, 'accura-iq036-cross-'), base);
+  const result = rows.find(row => row.testCaseId === 'IQ-036');
+  assert.ok(result);
+  assert.deepEqual([result.passed, result.responseBody, result.outcomeCode], [false, {api}, 'DEPLOYMENT_IDENTITY_UNOBSERVED']);
+  await assert.rejects(observeTargetVersion(releaseIdentityFromInputs({...expected, api:'sha256:'+'b'.repeat(64)}), base),
+    /target reports api/i);
 });
 
 test('on the real trees IQ-034 lists the dead production settings of map/repo-runtime.md 5.4 and IQ-035 names the interop archive', () => {
