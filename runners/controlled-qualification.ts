@@ -61,7 +61,8 @@ export interface ControlledRunContext {
 export async function admitControlledRun(bytes: Buffer, context: ControlledRunContext, authority: QualificationAuthority) {
   const a = parseControlledRun(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')), 'Controlled run');
   const now = context.now.toISOString();
-  requireControl(a.targetOrigin === context.target && a.releaseIdentityHash === context.release.identityHash && observedComponentTuple(context.release) === 'matched'
+  requireControl(a.targetOrigin === context.target && context.release.target?.url === context.target + '/health'
+    && context.release.target.observedAt>=context.createdAt && context.release.target.observedAt<=now && a.releaseIdentityHash === context.release.identityHash && observedComponentTuple(context.release) === 'matched'
     && context.release.framework.dirty === false && Boolean(context.release.framework.commit)
     && a.projectId === context.project && a.approvedPlanSha256 === context.planHash && a.configurationSha256 === context.configHash
     && a.executor === context.executor && a.operatorUser === context.operator && a.beginAt <= context.createdAt && context.createdAt <= now && now < a.expiresAt
@@ -71,15 +72,17 @@ export async function admitControlledRun(bytes: Buffer, context: ControlledRunCo
   const approvals = await authority.approve(a.projectId, authorizationHash, a.approvedPlanSha256, context.createdAt, a.operatorPrincipalId);
   const markerBytes = await authority.readMarker(a.targetOrigin);
   requireControl(digest(markerBytes) === a.markerSha256, 'Dedicated environment marker changed.');
-  const marker = strictObject(JSON.parse(markerBytes.toString('utf8')), 'Environment marker', ['contract', 'origin', 'environmentId', 'releaseIdentityHash', 'configurationSha256', 'environment', 'dataClass', 'ownedStudyScope', 'permittedOperator', 'cleanupRequired', 'expiresAt']);
+  let parsed:unknown;
+  try { parsed=JSON.parse(markerBytes.toString('utf8')); } catch { throw new Error('Dedicated environment marker is invalid JSON.'); }
+  const marker = strictObject(parsed, 'Environment marker', ['contract', 'origin', 'environmentId', 'releaseIdentityHash', 'configurationSha256', 'environment', 'dataClass', 'ownedStudyScope', 'permittedOperator', 'cleanupRequired', 'expiresAt']);
   requireControl(marker.contract === 'qualification-environment/1' && marker.environment === 'isolated-production-equivalent' && marker.dataClass === 'owned-synthetic'
     && marker.configurationSha256 === a.configurationSha256 && marker.ownedStudyScope === 'dedicated-tenant' && marker.origin === a.targetOrigin && marker.environmentId === a.environmentId && marker.releaseIdentityHash === a.releaseIdentityHash
     && marker.permittedOperator === a.operatorUser && marker.cleanupRequired === true && instant(marker.expiresAt) && now < marker.expiresAt,
     'Target does not affirm the approved isolated environment, synthetic scope, operator and cleanup.');
-  return {    
-markerBytes, receipt: {      
-contract: 'controlled-qualification-admission/1', purpose: 'release-qualification', dataClass: 'owned-synthetic', authorizedAt: now, projectId: a.projectId,
-      eligibleUntil: marker.expiresAt < a.expiresAt ? marker.expiresAt : a.expiresAt, authorizationHash, markerSha256: a.markerSha256, releaseIdentityHash: a.releaseIdentityHash, configurationSha256: a.configurationSha256, ...approvals    
-}  
-};
+  return {markerBytes,receipt:{
+    contract:'controlled-qualification-admission/1',purpose:'release-qualification',dataClass:'owned-synthetic',authorizedAt:now,projectId:a.projectId,
+    targetOrigin:context.target,environmentId:a.environmentId,operatorUser:context.operator,executor:context.executor,categories:context.categories,oqSuites:context.oqSuites,
+    eligibleUntil:marker.expiresAt<a.expiresAt?marker.expiresAt:a.expiresAt,authorizationHash,markerSha256:a.markerSha256,releaseIdentityHash:a.releaseIdentityHash,
+    configurationSha256:a.configurationSha256,...approvals
+  }};
 }

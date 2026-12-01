@@ -26,7 +26,7 @@ function sealed(t: TestContext, plan?: Record<string,string>, release?:ReleaseId
   t.after(() => setEvidenceMarking(undefined));
   saveEvidence(pkg.dir,'oq',[{testCaseId:'OQ-032',timestamp:new Date().toISOString(),method:'GET',endpoint:secret,
     responseStatus:200,responseBody:{answerKey:secret},passed:true,notes:secret,...(release?{releaseUnderTest:releaseStamp(release)}:{})}]);
-  if (release) for (const category of ['iq','pq'] as const) saveEvidence(pkg.dir,category,[{testCaseId:category.toUpperCase()+'-001',
+  if (release) for (const [category,prefix] of [['iq','IQ'],['pq','PQ'],['security','SEC'],['dr','DR'],['performance','PERF']] as const) saveEvidence(pkg.dir,category,[{testCaseId:prefix+'-001',
     timestamp:new Date().toISOString(),method:'GET',endpoint:'/fixture-only',responseStatus:200,responseBody:{},passed:true,notes:'Synthetic',releaseUnderTest:releaseStamp(release)}]);
   const result=sealPackage(pkg);
   return {root,dir:pkg.dir,pin:result.manifestSha256};
@@ -151,13 +151,19 @@ test('compare sealed releases, preserve predecessor retrieval and leave missing 
 test('qualified release copies bind actual observations, dated configuration, waiver and intake policy, and every controlled original', async t=>{
   const observedAt='2089-12-31T00:00:00.000Z';
   const reported={api:'a'.repeat(40),ui:'b'.repeat(40),core:'none',training:'d'.repeat(40)};
-  const release=await observeTargetVersion(releaseIdentityFromInputs(reported),'https://edc.fixture.invalid',async()=>Response.json({release:reported}));
+  const target='https://edc.fixture.invalid';
+  const selected=releaseIdentityFromInputs(reported);
+  const read=await observeTargetVersion({...selected,framework:{...selected.framework,commit:'f'.repeat(40),dirty:false}},target,async()=>Response.json({release:reported}));
+  const executionStart='2080-01-01T10:00:00.000Z', healthAt='2080-01-01T10:01:00.000Z', admittedAt='2080-01-01T10:02:00.000Z',sealedAt='2080-01-01T14:00:00.000Z';
+  const release={...read,target:{...read.target!,observedAt:healthAt}};
   const planHash = sha256('intended-use-and-approved-plan');
   const ref = {contract:'qualification-plan-reference/1',projectId:project,releaseIdentityHash:release.identityHash,approvedPlanSha256:planHash};
   const pkg=sealed(t,ref,release), verified=verifyPackage(pkg.dir);
-  const configHash=sha256('observed-config');
+  const configBytes=documentBytes({contract:'validation-target-configuration/1',target,source:{path:'fixture-config',sha256:sha256('fixture-config')},
+    declaredBy:'operator',declaredAt:executionStart,flags:{}});
+  const configHash=sha256(configBytes);
   const reader: MasterReader={...retainedMaster,verify:()=>({...verified,manifest:{...verified.manifest!,synthetic:false,
-    releaseUnderTest:release,executor:{name:'operator',osAccount:null},target:{baseUrl:'https://edc.fixture.invalid',observedAt,reportedVersion:'1'},
+    releaseUnderTest:release,framework:{...verified.manifest!.framework,commit:release.framework.commit!,dirty:false},createdAt:executionStart,sealedAt,executor:{name:'operator',osAccount:null},target:{baseUrl:target,observedAt:healthAt,reportedVersion:'1'},
     configurationUnderTest:{contract:'validation-target-configuration/1',sha256:configHash,flags:{},mismatches:[]}}})};
   const deployment:NonNullable<CopySelection['deployment']>={contract:'validation-effective-deployment/1',parentManifestSha256:pkg.pin,releaseIdentityHash:release.identityHash,
     configurationSha256:configHash,apiImageSha256:sha256('image'),webAssetSha256:sha256('web'),buildReceiptSha256:sha256('attestation'),
@@ -183,35 +189,62 @@ test('qualified release copies bind actual observations, dated configuration, wa
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date('2090-07-01T00:00:00.000Z'),reader),/current controlled/);
   assert.throws(()=>prepareCopy(pkg.dir,{...s,deployment:{...deployment,clinicalDuty:'enforced'}},reader),/unbound/);
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,{completeness:async()=>completeness(entries)},new Date(reviewedAt),reader),/cited proof/);
-  const permitBytes=documentBytes({contract:'controlled-qualification/1',projectId:project,releaseIdentityHash:release.identityHash,approvedPlanSha256:planHash,
-    configurationSha256:configHash,markerSha256:sha256('marker'),beginAt:'2000-01-01T00:00:00.000Z',expiresAt:'2090-05-01T00:00:00.000Z',
-    targetOrigin:'https://edc.fixture.invalid',environmentId:'qa-fixture',executor:'operator',operatorUser:'fixture-login',operatorPrincipalId:'fixture-operator-id',
-    categories:['iq','oq','pq','security','dr','performance'],ta3PlanSha256:null,oqSuites:[]});
-  const permitHash=sha256(permitBytes);
-  const grant=proposal('validation-isolated-qualification-environment',permitHash,'2000-01-01T00:00:00.000Z');
-  const receipt={contract:'controlled-qualification-admission/1',projectId:project,decisionId:grant.proposal.decision.decisionId,
+  const categories=['iq','oq','pq','security','dr','performance'],markerExpires='2081-01-02T00:00:00.000Z',permitExpires='2081-01-05T00:00:00.000Z';
+  const marker={contract:'qualification-environment/1',origin:target,environmentId:'qa-fixture',releaseIdentityHash:release.identityHash,configurationSha256:configHash,
+    environment:'isolated-production-equivalent',dataClass:'owned-synthetic',ownedStudyScope:'dedicated-tenant',permittedOperator:'fixture-login',cleanupRequired:true,expiresAt:markerExpires};
+  let markerBytes=documentBytes(marker);
+  let permit={contract:'controlled-qualification/1',projectId:project,releaseIdentityHash:release.identityHash,approvedPlanSha256:planHash,
+    configurationSha256:configHash,markerSha256:sha256(markerBytes),beginAt:'2000-01-01T00:00:00.000Z',expiresAt:permitExpires,
+    targetOrigin:target,environmentId:'qa-fixture',executor:'operator',operatorUser:'fixture-login',operatorPrincipalId:'fixture-operator-id',
+    categories,ta3PlanSha256:null,oqSuites:[1,2]};
+  const permitHash=sha256(documentBytes(permit)),grant=proposal('validation-isolated-qualification-environment',permitHash,'2000-01-01T00:00:00.000Z');
+  const receipt={contract:'controlled-qualification-admission/1',purpose:'release-qualification',dataClass:'owned-synthetic',authorizedAt:admittedAt,projectId:project,
+    targetOrigin:target,environmentId:'qa-fixture',operatorUser:'fixture-login',executor:'operator',categories,oqSuites:[1,2],decisionId:grant.proposal.decision.decisionId,
     planDecisionId:'decision-validation-intended-use-and-approved-plan',authorizationHash:permitHash,releaseIdentityHash:release.identityHash,
-    markerSha256:sha256('marker'),eligibleUntil:'2090-05-01T00:00:00.000Z'};
-  const permitPath='inputs/controlled-qualification.json',receiptPath='evidence/controlled-qualification/admission.json';
-  const controlledReader:MasterReader={read:(dir,file)=>file===permitPath?permitBytes:file===receiptPath?documentBytes(receipt):reader.read(dir,file),
-    verify:dir=>{
-      const report=reader.verify(dir),manifest=report.manifest!;
-      return {...report,manifest:{...manifest,inputs:[...manifest.inputs,{role:'controlled-qualification',path:permitPath,sha256:permitHash,originalPath:'fake'}],
-        files:[...manifest.files,{path:receiptPath,sha256:sha256(documentBytes(receipt)),bytes:documentBytes(receipt).length},
-          {path:'evidence/controlled-qualification/observed-environment.json',sha256:sha256('marker'),bytes:6}]}};
-    }};
+    configurationSha256:configHash,markerSha256:sha256(markerBytes),eligibleUntil:markerExpires};
+  const permitPath='inputs/controlled-qualification.json',configPath='inputs/target-configuration.json',obs='evidence/controlled-qualification/';
+  const originalsAt=()=>new Map<string,Buffer>([[permitPath,documentBytes(permit)],[configPath,configBytes],[obs+'admission.json',documentBytes(receipt)],
+    [obs+'observed-environment.json',markerBytes],[obs+'qa-trust-profile.json',documentBytes({contract:'controlled-qualification-trust/1',
+      projectId:project,tmfOrigin:'https://tmf.fixture.invalid',targetOrigins:[target]})]]);
+  const controlledReader:MasterReader={read:(dir,file)=>originalsAt().get(file) ?? reader.read(dir,file),verify:dir=>{
+    const report=reader.verify(dir),manifest=report.manifest!;
+    return {...report,manifest:{...manifest,inputs:[...manifest.inputs,{role:'controlled-qualification',path:permitPath,sha256:sha256(documentBytes(permit)),originalPath:'fixed'},
+      {role:'target-configuration',path:configPath,sha256:configHash,originalPath:'fixed'}],
+      files:[...manifest.files,...[...originalsAt()].map(([path,bytes])=>({path,sha256:sha256(bytes),bytes:bytes.length}))]}};
+  }};
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date(reviewedAt),controlledReader),/fixture cleanup/);
-  const clean=sha256('operator reconciled the owned records and QA witnessed cleanup');
-  const controlledSelection={...s,controlledOriginals:{...originals,'owned-fixture-cleanup-and-disposition':clean}};
+  const cleanup:NonNullable<CopySelection['cleanup']>={contract:'qualification-cleanup/1',projectId:project,packageId:verified.manifest!.packageId,
+    parentManifestSha256:pkg.pin,authorizationSha256:permitHash,releaseIdentityHash:release.identityHash,approvedPlanSha256:planHash,observedAt:sealedAt,
+    reconciliationOriginalSha256:sha256('witnessed owned fixture readback'),disposition:'reconciled'};
+  const clean=sha256(documentBytes(cleanup)),controlledSelection={...s,cleanup,controlledOriginals:{...originals,'owned-fixture-cleanup-and-disposition':clean}};
   const controlledBytes=documentBytes(prepareCopy(pkg.dir,controlledSelection,controlledReader));
-  const controlEntries=entries.filter(e=>e.requirement.requirementId!=='validation-recipient-copy').concat(grant,
-    proposal('validation-recipient-copy',sha256(controlledBytes)),proposal('validation-owned-fixture-cleanup-and-disposition',clean));
-  const controlFilings:FilingReader={completeness:async()=>({...await etmf.completeness(project) as ReturnType<typeof completeness>,
+  const cleanupEntry=proposal('validation-owned-fixture-cleanup-and-disposition',clean);
+  const controlEntries=entries.filter(e=>e.requirement.requirementId!=='validation-recipient-copy').concat(grant,proposal('validation-recipient-copy',sha256(controlledBytes)),cleanupEntry);
+  const controlFilings:FilingReader={origin:'https://tmf.fixture.invalid',completeness:async()=>({
     ...completeness(controlEntries),originalChecks:[...completeness(controlEntries).originalChecks,...(await etmf.completeness(project) as ReturnType<typeof completeness>).originalChecks
-      .filter(r=>r.documentId.endsWith('Sha256'))]})};
-  assert.equal((await checkFiling(pkg.dir,controlledBytes,controlledSelection,project,controlFilings,new Date(reviewedAt),controlledReader)).originals.length,9);
-  receipt.eligibleUntil='1999-01-01T00:00:00.000Z';
-  await assert.rejects(checkFiling(pkg.dir,controlledBytes,controlledSelection,project,controlFilings,new Date(reviewedAt),controlledReader),/not completed/);
+      .filter(r=>r.documentId.endsWith('Sha256')),{documentId:'cleanup-original',contentHash:cleanup.reconciliationOriginalSha256,valid:true}]})};
+  const file=()=>checkFiling(pkg.dir,controlledBytes,controlledSelection,project,controlFilings,new Date(reviewedAt),controlledReader);
+  assert.equal((await file()).originals.length,9,'an executed run can be reviewed after its permit expires');
+  const duplicate:FilingReader={origin:controlFilings.origin,completeness:async()=>{
+    const original=await controlFilings.completeness(project) as ReturnType<typeof completeness>;
+    return {...original,originalChecks:[...original.originalChecks,{documentId:'different-cleanup',contentHash:cleanup.reconciliationOriginalSha256,valid:true}]};
+  }};
+  await assert.rejects(checkFiling(pkg.dir,controlledBytes,controlledSelection,project,duplicate,new Date(reviewedAt),controlledReader),/ambiguous/);
+  const realStamp=receipt.eligibleUntil;receipt.eligibleUntil=permitExpires;
+  await assert.rejects(file(),/not completed/);receipt.eligibleUntil=realStamp;
+  markerBytes=Buffer.from('marker');await assert.rejects(file(),/marker changed/);
+  const oldMarker=permit.markerSha256;
+  permit.markerSha256=sha256(markerBytes);
+  const grantIndex=controlEntries.indexOf(grant);
+  controlEntries[grantIndex]=proposal('validation-isolated-qualification-environment',sha256(documentBytes(permit)),'2000-01-01T00:00:00.000Z');
+  await assert.rejects(file(),/marker is invalid JSON/);
+  controlEntries[grantIndex]=grant;permit.markerSha256=oldMarker;markerBytes=documentBytes(marker);
+  const truePurpose=receipt.purpose;receipt.purpose='engineering';await assert.rejects(file(),/not completed/);receipt.purpose=truePurpose;
+  const wrongClean={...cleanup,packageId:project};
+  const wrongSelection={...controlledSelection,cleanup:wrongClean,controlledOriginals:{...originals,'owned-fixture-cleanup-and-disposition':sha256(documentBytes(wrongClean))}};
+  await assert.rejects(checkFiling(pkg.dir,documentBytes(prepareCopy(pkg.dir,wrongSelection,controlledReader)),wrongSelection,project,controlFilings,new Date(reviewedAt),controlledReader),/does not address/);
+  cleanupEntry.proposal.decision.reviewedAt=cleanupEntry.proposal.decision.signature.signingTimestamp=admittedAt;
+  await assert.rejects(file(),/predates/);
   const planIndex = entries.findIndex(e => e.requirement.requirementId === 'validation-intended-use-and-approved-plan');
   const priorApproval = entries[planIndex];
   entries[planIndex] = proposal('validation-intended-use-and-approved-plan',planHash,reviewedAt);
@@ -280,7 +313,8 @@ test('admission fails on an unobserved target, wrong case selection, changed or 
   const components={api:'1'.repeat(40),ui:'2'.repeat(40),training:'3'.repeat(40),core:'none'};
   const declared=releaseIdentityFromInputs(components);
   const target='https://qual.fixture.invalid';
-  const observed=await observeTargetVersion({...declared,framework:{...declared.framework,dirty:false,commit:'4'.repeat(40)}},target,async()=>Response.json({release:components}));
+  const read=await observeTargetVersion({...declared,framework:{...declared.framework,dirty:false,commit:'4'.repeat(40)}},target,async()=>Response.json({release:components}));
+  const observed={...read,target:{...read.target!,observedAt:'2090-06-05T17:59:30.000Z'}};
   const now=new Date('2090-06-05T18:00:00Z'), configHash=sha256('configuration');
   const expiresAt='2090-06-05T19:00:00.000Z',beginAt='2090-06-05T16:00:00.000Z';
   const c={release:observed,target,createdAt:'2090-06-05T17:59:00.000Z',now,executor:'Fixture operator',operator:'fixture-login',project,
@@ -293,7 +327,7 @@ test('admission fails on an unobserved target, wrong case selection, changed or 
     operatorPrincipalId:'synthetic-tmf-principal',categories:c.categories,ta3PlanSha256:null,oqSuites:c.oqSuites};
   const authority={approve:async()=>({decisionId:'fixture grant',planDecisionId:'fixture plan'}),readMarker:async()=>bytes(marker)};
   assert.equal((await admitControlledRun(bytes(a),c,authority)).receipt.dataClass,'owned-synthetic');
-  for (const changed of [{release:declared},{operator:'other'},{oqSuites:[1]},{configHash:sha256('other')},{target:'https://other.invalid'}]) {
+  for (const changed of [{release:declared},{release:{...observed,target:{...observed.target!,observedAt:'2000-01-01T00:00:00.000Z'}}},{release:{...observed,target:{...observed.target!,url:'https://other.invalid/health'}}},{operator:'other'},{oqSuites:[1]},{configHash:sha256('other')},{target:'https://other.invalid'}]) {
     await assert.rejects(admitControlledRun(bytes(a),{...c,...changed},authority),/do not match/);
   }
   await assert.rejects(admitControlledRun(bytes({...a,markerSha256:sha256('wrong')}),c,authority),/changed/);

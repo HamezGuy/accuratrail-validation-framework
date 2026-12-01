@@ -8,7 +8,7 @@ import { PILOT_PQ_CASES } from '../config/pilot-cases';
 import { PART11_MAPPINGS } from '../generators/helpers/compliance-mapping';
 import { VALIDATION_PACKAGE_REQUIREMENT } from '../generators/helpers/tmf-filing';
 import { canonicalJson, isRecord, requireEvidenceResults, strictObject } from './evidence-capture';
-import { parseQualificationPlanReference, verifyPackage, type PackageVerification } from './evidence-package';
+import { parseQualificationPlanReference, verifyPackage, type PackageVerification, type PackageManifest } from './evidence-package';
 import { SHA256_HEX, observedComponentTuple, releaseStamp } from './release-identity';
 
 /** The integrity verifier and original bytes must address the same retained master. */
@@ -51,10 +51,12 @@ export interface CopySelection {
   audience: typeof EDITION_TYPES[number]; predecessorSha256: string | null;
   controlledOriginals?: Partial<Record<OriginalId,string>>;
   deployment?: DeploymentReadback;
+  cleanup?: {contract:'qualification-cleanup/1';projectId:string;packageId:string;parentManifestSha256:string;authorizationSha256:string;
+    releaseIdentityHash:string;approvedPlanSha256:string;observedAt:string;reconciliationOriginalSha256:string;disposition:'reconciled'};
   programScope?: 'edc'|'edc-ta3'|'edc-pilot'|'edc-ta3-pilot';
 }
 export function parseSelection(raw: unknown): CopySelection {
-  const v = strictObject(raw, 'Copy selection', ['editionId','recipientId','preparedAt','reviewDueAt','audience','predecessorSha256'], ['controlledOriginals','deployment','programScope']);
+  const v = strictObject(raw, 'Copy selection', ['editionId','recipientId','preparedAt','reviewDueAt','audience','predecessorSha256'], ['controlledOriginals','deployment','programScope','cleanup']);
   requireFact(typeof v.editionId === 'string' && uuid.test(v.editionId) && typeof v.recipientId === 'string' && uuid.test(v.recipientId)
     && instant(v.preparedAt) && instant(v.reviewDueAt) && v.preparedAt < v.reviewDueAt
     && EDITION_TYPES.some(t => t === v.audience) && (v.predecessorSha256 === null || typeof v.predecessorSha256 === 'string'
@@ -63,6 +65,14 @@ export function parseSelection(raw: unknown): CopySelection {
   if (v.controlledOriginals !== undefined) {
     const pins = strictObject(v.controlledOriginals, 'Controlled original pins', [], originalIds);
     requireFact(Object.values(pins).every(value => typeof value === 'string' && SHA256_HEX.test(value)), 'Invalid controlled original digest.');
+  }
+  if (v.cleanup!==undefined) {
+    const c=strictObject(v.cleanup,'Controlled fixture cleanup',['contract','projectId','packageId','parentManifestSha256','authorizationSha256','releaseIdentityHash',
+      'approvedPlanSha256','observedAt','reconciliationOriginalSha256','disposition']);
+    requireFact(c.contract==='qualification-cleanup/1' && c.disposition==='reconciled' && typeof c.projectId==='string' && uuid.test(c.projectId)
+      && typeof c.packageId==='string' && uuid.test(c.packageId) && instant(c.observedAt)
+      && ['parentManifestSha256','authorizationSha256','releaseIdentityHash','approvedPlanSha256','reconciliationOriginalSha256'].every(k=>typeof c[k]==='string' && SHA256_HEX.test(c[k] as string))
+      && isRecord(v.controlledOriginals) && v.controlledOriginals['owned-fixture-cleanup-and-disposition']===sha256(documentBytes(c)),'Fixture cleanup original is invalid or unbound.');
   }
   if (v.deployment !== undefined) {
     const d = strictObject(v.deployment,'Deployment readback',['contract','observedAt','reviewDueAt','trainingRoute','clinicalDuty','importedStudyDuty',...deployPins]);
@@ -230,12 +240,12 @@ export function verifyPriorEdition(previous: {directory:string; bytes:Buffer; se
 }
 
 /** Reads the actual IL completeness endpoint. Its transport authenticates the server and the authorized reader. */
-export interface FilingReader { completeness(projectId: string): Promise<unknown> }
+export interface FilingReader { readonly origin?: string; completeness(projectId: string): Promise<unknown> }
 export function httpFilings(origin: string, token: string, get: typeof fetch = fetch): FilingReader {
   const base = new URL(origin);
   requireFact(base.protocol === 'https:' && !base.username && !base.password && base.pathname === '/' && !base.search && !base.hash && token.trim(),
     'Configure the trusted HTTPS eTMF origin and read credential.');
-  return {async completeness(projectId) {
+  return {origin:base.origin,async completeness(projectId) {
     requireFact(uuid.test(projectId), 'A project UUID is required.');
     const response = await get(new URL('/api/projects/' + projectId + '/tmf/completeness', base),
       {headers: {authorization: 'Bearer ' + token, accept: 'application/json'}, redirect: 'error', signal: AbortSignal.timeout(15000)});
@@ -251,8 +261,8 @@ function one(rows: unknown, predicate: (row: Record<string, unknown>) => boolean
 }
 const nonempty = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
 function verifiedOriginal(census: Record<string,unknown>, hash: string): void {
-  requireFact(Array.isArray(census.originalChecks) && census.originalChecks.some(r => isRecord(r) && nonempty(r.documentId)
-    && r.contentHash === hash && r.valid === true), 'Independent original-byte check is missing for a cited proof.');
+  const record=one(census.originalChecks,r=>r.contentHash===hash,'Independent original-byte check is missing or ambiguous for a cited proof.');
+  requireFact(nonempty(record.documentId) && record.valid===true,'Independent original-byte check failed for a cited proof.');
 }
 function signedAssignment(census: Record<string, unknown>, requirement: string, expectedHash: string, excludedReviewer?:string) {
   const slot = one(census.requirements, r => r.requirementId === requirement, 'Missing or ambiguous policy requirement.');
@@ -289,6 +299,56 @@ export async function readControlledRunApprovals(reader: FilingReader, project: 
   requireFact(plan.reviewedAt<createdAt && permit.reviewedAt<createdAt && plan.decisionId!==permit.decisionId,'Controlled qualification requires independent approval before execution.');
   return {decisionId:permit.decisionId,planDecisionId:plan.decisionId};
 }
+async function verifyControlledHistory(directory:string, master:MasterReader, manifest:PackageManifest, parentHash:string, selection:CopySelection,
+  project:string, reader:FilingReader, census:Record<string,unknown>) {
+  const original=(file:string) => {
+    const source=manifest.files.filter(f=>f.path===file);
+    requireFact(source.length===1,'Missing or ambiguous controlled original: '+file);
+    const bytes=master.read(directory,file);
+    requireFact(bytes.length===source[0].bytes && sha256(bytes)===source[0].sha256,'Controlled original failed byte readback.');
+    return bytes;
+  };
+  const input=(role:string) => {
+    const refs=manifest.inputs.filter(i=>i.role===role);
+    requireFact(refs.length===1,'Missing or ambiguous controlled input: '+role);
+    const bytes=original(refs[0].path);
+    requireFact(sha256(bytes)===refs[0].sha256,'Controlled input digest changed.');
+    return bytes;
+  };
+  const cleanup=selection.cleanup;
+  requireFact(cleanup && selection.controlledOriginals?.['owned-fixture-cleanup-and-disposition'],'Controlled fixture cleanup, reconciliation and independent disposition are required.');
+  const parse=(bytes:Buffer):unknown=>JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,''));
+  const prefix='evidence/controlled-qualification/';
+  const authBytes=input('controlled-qualification');
+  const plan=parseQualificationPlanReference(parse(input('qualification-plan-reference')),'Frozen plan reference');
+  const markerBytes=original(prefix+'observed-environment.json');
+  const received=parse(original(prefix+'admission.json'));
+  const trust=strictObject(parse(original(prefix+'qa-trust-profile.json')),'Archived QA trust profile',['contract','projectId','tmfOrigin','targetOrigins']);
+  requireFact(isRecord(received) && instant(received.authorizedAt) && typeof received.operatorUser==='string' && Array.isArray(received.oqSuites)
+    && received.oqSuites.every(n=>Number.isInteger(n)) && Array.isArray(received.categories) && received.categories.every(c=>typeof c==='string'),
+    'Controlled admission is missing required execution evidence.');
+  const release=manifest.releaseUnderTest, target=manifest.target;
+  requireFact(release && release.target && target && manifest.executor && plan.projectId===project && plan.releaseIdentityHash===release.identityHash
+    && trust.contract==='controlled-qualification-trust/1' && trust.projectId===project && typeof reader.origin==='string' && trust.tmfOrigin===reader.origin
+    && Array.isArray(trust.targetOrigins) && trust.targetOrigins.includes(target.baseUrl) && target.observedAt===release.target.observedAt
+    && received.authorizedAt>=release.target.observedAt && received.authorizedAt<=manifest.sealedAt,'Controlled execution target, authority or chronology conflicts with its master.');
+  const observedCategories=manifest.categories.filter(c=>c.total>0).map(c=>c.category).sort();
+  requireFact([...received.categories].sort().join(',')===observedCategories.join(','),'Controlled execution categories do not match the retained run.');
+  const configHash=sha256(input('target-configuration'));
+  requireFact(manifest.configurationUnderTest?.sha256===configHash && manifest.framework.commit===release.framework.commit && manifest.framework.dirty===false,
+    'Controlled configuration or framework release differs from the sealed master.');
+  const {admitControlledRun}=await import('./controlled-qualification');
+  const recovered=await admitControlledRun(authBytes,{release,target:target.baseUrl,createdAt:manifest.createdAt,now:new Date(received.authorizedAt),
+    executor:manifest.executor.name,operator:received.operatorUser,project,planHash:plan.approvedPlanSha256,configHash,
+    categories:received.categories as string[],oqSuites:received.oqSuites as number[],ta3PlanHash:manifest.inputs.some(i=>i.role==='ta3-oq-plan')?sha256(input('ta3-oq-plan')):null},
+    {approve:(project,authorization,plan,created,operator)=>readControlledRunApprovals(reader,project,authorization,plan,created,operator),readMarker:async()=>markerBytes});
+  requireFact(canonicalJson(received,'stored receipt')===canonicalJson(recovered.receipt,'reconstructed receipt') && manifest.sealedAt<recovered.receipt.eligibleUntil,
+    'Controlled qualification was not completed under its selected grant.');
+  requireFact(cleanup.projectId===project && cleanup.packageId===manifest.packageId && cleanup.parentManifestSha256===parentHash
+    && cleanup.releaseIdentityHash===release.identityHash && cleanup.approvedPlanSha256===plan.approvedPlanSha256 && cleanup.authorizationSha256===sha256(authBytes)
+    && cleanup.observedAt>=manifest.sealedAt,'Fixture cleanup does not address this package, release, grant and protocol.');
+  verifiedOriginal(census,cleanup.reconciliationOriginalSha256);
+}
 export async function checkFiling(directory: string, bytes: Buffer, selection: CopySelection, projectId: string, reader: FilingReader,
   now: Date, master: MasterReader = retainedMaster, delivered?: unknown) {
   const checked = verifyCopy(bytes, directory, selection, master);
@@ -310,22 +370,7 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
     }
     const authorization=manifest.inputs.find(i=>i.role==='controlled-qualification');
     if (authorization) {
-      requireFact(selection.controlledOriginals?.['owned-fixture-cleanup-and-disposition'], 'Controlled fixture cleanup, reconciliation and independent disposition are required.');
-      const original=master.read(directory,authorization.path);
-      requireFact(sha256(original)===authorization.sha256,'Controlled authorization original changed.');
-      const {parseControlledRun}=await import('./controlled-qualification');
-      const permit=parseControlledRun(JSON.parse(original.toString('utf8').replace(/^\uFEFF/,'')),'Controlled run');
-      const receiptFile=manifest.files.find(f=>f.path==='evidence/controlled-qualification/admission.json');
-      const marker=manifest.files.find(f=>f.path==='evidence/controlled-qualification/observed-environment.json');
-      requireFact(receiptFile && marker?.sha256===permit.markerSha256,'Controlled qualification admission or target observation is missing.');
-      const raw=master.read(directory,receiptFile.path);
-      requireFact(sha256(raw)===receiptFile.sha256,'Controlled admission readback changed.');
-      const receipt:unknown=JSON.parse(raw.toString('utf8'));
-      const signers=await readControlledRunApprovals(reader,projectId,authorization.sha256,permit.approvedPlanSha256,manifest.createdAt,permit.operatorPrincipalId);
-      requireFact(isRecord(receipt) && receipt.contract==='controlled-qualification-admission/1' && receipt.projectId===projectId
-        && receipt.decisionId===signers.decisionId && receipt.planDecisionId===signers.planDecisionId && receipt.authorizationHash===authorization.sha256
-        && receipt.releaseIdentityHash===manifest.releaseUnderTest?.identityHash && receipt.markerSha256===marker.sha256
-        && instant(receipt.eligibleUntil) && receipt.eligibleUntil<=permit.expiresAt && new Date(manifest.sealedAt).toISOString()<receipt.eligibleUntil,'Controlled qualification was not completed under its selected grant.');
+      await verifyControlledHistory(directory,master,manifest,checked.copy.parent.manifestSha256,selection,projectId,reader,census);
     }
     requireFact(selection.deployment && (delivered !== undefined || now.toISOString() < selection.deployment.reviewDueAt), 'A current controlled deployment and training policy readback is required.');
   }
@@ -335,6 +380,7 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
   const editionApproval = signedAssignment(census, ISSUE_REQUIREMENTS.copy, checked.sha256);
   const originals = Object.entries(selection.controlledOriginals ?? {}).map(([id, hash]) => {
     const approval = signedAssignment(census, 'validation-' + id, hash!);
+    if (id==='owned-fixture-cleanup-and-disposition') requireFact(selection.cleanup && approval.reviewedAt>=selection.cleanup.observedAt,'Cleanup approval predates its run or reconciliation.');
     if (id === 'intended-use-and-approved-plan') {
       const reference = manifest.inputs.find(input => input.role === 'qualification-plan-reference');
       requireFact(reference, 'The run did not retain its preapproved plan reference.');

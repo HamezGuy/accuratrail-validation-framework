@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { assessChange } from '../runners/continuing-qualification';
-import { checkFiling, documentBytes, httpFilings, parseSelection, prepareCopy, readableCopy, sha256, verifyCopy, verifyPriorEdition } from '../runners/client-validation';
+import { checkFiling, documentBytes, httpFilings, parseSelection, prepareCopy, readableCopy, retainedMaster, verifiedMaster, sha256, verifyCopy, verifyPriorEdition } from '../runners/client-validation';
 
 const usage = [
   'prepare MASTER SELECTION.json NEW-COPY.json',
@@ -43,6 +43,12 @@ export async function main(args: string[]) {
   if (command === 'verify') {
     const checked = verifyCopy(bytes, master, selection);
     return {status:'verified-copy-bytes', sha256: checked.sha256, parentManifestSha256: checked.copy.parent.manifestSha256};
+  }
+  const manifest=verifiedMaster(retainedMaster,master).manifest;
+  if (manifest.inputs.some(i=>i.role==='controlled-qualification')) {
+    if (!manifest.target?.baseUrl) throw new Error('No controlled filing target.');
+    const {controlledDestination}=await import('../runners/controlled-qualification-cli');
+    controlledDestination(master,manifest.target.baseUrl);
   }
   return checkFiling(master,bytes,selection,projectId,httpFilings(process.env.VALIDATION_TMF_ORIGIN ?? '',process.env.VALIDATION_TMF_TOKEN ?? ''),new Date(),
     undefined, command === 'delivery' ? json(args[5]) : undefined);

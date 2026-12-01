@@ -775,7 +775,16 @@ test('controlled purpose requires a scoped independent grant and observed dedica
     configurationSha256:hash(config.bytes),markerSha256:hash(fs.readFileSync(marker)),beginAt,expiresAt,targetOrigin:target,environmentId:'qa-fixture',
     executor:'Fixture operator',operatorUser:'qa-fixture',operatorPrincipalId:'operator-fixture-principal',categories:['oq','security'],ta3PlanSha256:null,oqSuites:Array.from({length:12},(_,i)=>i+1)});
   const args=['--oq','--oq-suites','1-12','--controlled-qualification',auth,'--qualification-plan-reference',plan,'--target-config',config.file,'--executor','Fixture operator'];
-  const environment={OQ_USERNAME:'qa-fixture',QUALIFICATION_CLI_TEST_MARKER:marker,QUALIFICATION_CLI_TEST_AUTH_HASH:hash(fs.readFileSync(auth)),QUALIFICATION_CLI_TEST_PLAN_HASH:planHash};
+  const environment={VALIDATION_QA_ROOT:root,VALIDATION_TMF_ORIGIN:'https://tmf.fixture.invalid',OQ_USERNAME:'qa-fixture',QUALIFICATION_CLI_TEST_MARKER:marker,QUALIFICATION_CLI_TEST_AUTH_HASH:hash(fs.readFileSync(auth)),QUALIFICATION_CLI_TEST_PLAN_HASH:planHash};
+  const foreign=temporaryDirectory(t,'foreign-marked-qa-');
+  fs.writeFileSync(path.join(foreign,QA_RETENTION_ROOT_MARKER),'Another marked tree.');
+  fs.copyFileSync(path.join(root,'CONTROLLED-QUALIFICATION-TRUST.json'),path.join(foreign,'CONTROLLED-QUALIFICATION-TRUST.json'));
+  for (const [destination,env,reason] of [[foreign,environment,/outside the independently managed QA root/],
+    [retain,{...environment,VALIDATION_TMF_ORIGIN:'https://different.fixture.invalid'},/credential audience/]] as const) {
+    const refused=spawnCli('controlled-approved',args,target,[...RELEASE,'--release-training','d'.repeat(40)],['--retain-root',destination],[],framework,files,env);
+    assert.match(refused.output,reason);
+    assert.doesNotMatch(refused.output,/OFFLINE_OBSERVE_TARGET|OFFLINE_AUTHORITY_CHECK|OFFLINE_MARKER_CHECK|OFFLINE_RUNNER/);
+  }
   for (const purpose of ['controlled-refused','controlled-approved']) {
     const destination=path.join(retain,purpose);
     const result=spawnCli(purpose,args,target,[...RELEASE,'--release-training','d'.repeat(40)],['--retain-root',destination],[],framework,files,environment);

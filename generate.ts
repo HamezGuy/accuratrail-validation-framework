@@ -381,6 +381,9 @@ function packageInputs(args: CliArgs): PackageInputSource[] {
 
 async function main(): Promise<void> {
   const args = parseArgs();
+  if (args.controlledQualification) {
+    (require('./runners/controlled-qualification-cli') as typeof import('./runners/controlled-qualification-cli')).controlledDestination(args.retainRoot!,args.baseUrl!);
+  }
   // The pilot switches (D-P13), read here once beside the arguments; every runner takes them as inputs.
   const switches = pilotSwitches(process.env);
   if (!args.docsOnly && args.targetConfig) {
