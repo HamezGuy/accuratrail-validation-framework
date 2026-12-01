@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as os from 'node:os';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { defaultPlatformRoot, defaultWorkspaceRoot, resolveFrontendRoot, resolveLibreclinicaApiRoot, resolveTrainingModuleRoot } from '../collectors/workspace-paths';
@@ -11,7 +13,10 @@ import { TA3_INSPECTION_COVERAGE } from '../config/ta3-inspection-coverage';
 import { checkDeadSettings, checkSoftwareInstallation, checkVendoredReceipts, declaredMajor, SHARED_TYPES_VERIFIER } from '../runners/iq-runner';
 import { EDC_SIGNATURE_MEANINGS, RECIPIENT_ROLE_NAMES, ta3LedgerProblems, TA3_LEDGER_REQUIRED } from '../runners/oq-ta3-runner';
 import { RECIPIENT_ROLES } from '../runners/ta3-oq-plan';
-import { DEVIATION_MACHINE_CLASSES, DEVIATION_RECONSTRUCTION_ENTRY } from '../config/ta3-pq-cases';
+import { DEVIATION_MACHINE_CLASSES, DEVIATION_RECONSTRUCTION_ENTRY, TA3_PQ_CASES } from '../config/ta3-pq-cases';
+import { importBenchmarkEvidence } from '../runners/benchmark-evidence';
+import { loadRunnerEvidence, mappedCaseState } from '../generators/helpers/evidence-linker';
+import { temporaryDirectory } from './generated-documents';
 
 // Checks against sibling checkouts of the estate (npm run test:cross-repo). A
 // missing sibling file fails the check and names its path; nothing is skipped.
@@ -131,19 +136,51 @@ test('every non-late table of the TA3 inspection coverage list is created by the
   assert.deepEqual(missing, [], `no CREATE TABLE in ${edc}/src for ${missing.join(', ')}`);
 });
 
-test('W-1: the coverage list is, in order, the EDC\'s INSPECTION_STORES tables declared ta3: true', () => {
+interface NativeInspectionProbe {
+  stores: Array<{ table: string; ta3: boolean; segmentedOnly: boolean }>;
+  scoped: Record<string, number[][]>;
+}
+
+let nativeInspection: NativeInspectionProbe | undefined;
+
+function inspectionProbe(): NativeInspectionProbe {
+  if (nativeInspection) return nativeInspection;
   const edc = resolveLibreclinicaApiRoot(defaultWorkspaceRoot());
-  const exportService = path.join(edc, 'src', 'services', 'database', 'fda-inspection-export.service.ts');
-  const text = sibling(exportService).toString('utf8');
-  assert.match(text, /\bta3\s*:\s*true\b/, `W-1 not landed: ${exportService} declares no INSPECTION_STORES table with ta3: true (spec P17 2.2.1)`);
-  // Declarations of the form {table:'<name>', ..., ta3: true} (P17 2.2.2); a new form must update this reader.
-  const declared = [...text.matchAll(/table\s*:\s*'([a-z0-9_]+)'[^{}]*?\bta3\s*:\s*true/g)].map(match => match[1]);
+  const result = spawnSync(process.execPath, [path.join(__dirname, 'fixtures', 'native-inspection-scope.cjs'), edc], {
+    cwd: os.tmpdir(), encoding: 'utf8', timeout: 180_000,
+  });
+  assert.ifError(result.error ?? null);
+  assert.equal(result.status, 0, result.stderr.slice(-3000));
+  const prefix = 'INSPECTION_PROBE ';
+  const report = result.stdout.split(/\r?\n/).find(line => line.startsWith(prefix));
+  assert.ok(report, 'the native inspection-store probe returned no report');
+  nativeInspection = JSON.parse(report.slice(prefix.length)) as NativeInspectionProbe;
+  return nativeInspection;
+}
+
+test('native deviation and action evidence predicates isolate sibling studies and return no records for empty scope', () => {
+  const { scoped } = inspectionProbe();
+  assert.deepEqual(scoped, {
+    acc_protocol_deviations: [[1], [2], []],
+    acc_deviation_action_events: [[1], [2], []],
+    acc_deviation_action_evidence: [[1], [2], []],
+  });
+});
+
+test('W-1: native runtime declares the ordered TA3 inspection inventory and segmented-only tables', () => {
+  const { stores } = inspectionProbe();
+  const declared = stores.filter(entry => entry.ta3);
+  const names = declared.map(entry => entry.table);
   const core = TA3_INSPECTION_COVERAGE.filter(entry => !entry.late).map(entry => entry.table);
-  assert.deepEqual(declared.slice(0, core.length), core, `${exportService}: the first ${core.length} ta3 declarations differ from config/ta3-inspection-coverage.ts`);
   const late = TA3_INSPECTION_COVERAGE.filter(entry => entry.late).map(entry => entry.table);
-  assert.deepEqual(declared.slice(core.length).filter(table => !late.includes(table)), [], 'every late table the EDC declares is in the coverage list');
-  const segmented = [...text.matchAll(/table\s*:\s*'([a-z0-9_]+)'[^{}]*?\bsegmentedOnly\s*:\s*true/g)].map(match => match[1]);
-  assert.deepEqual(segmented, TA3_INSPECTION_COVERAGE.filter(entry => entry.segmentedOnly).map(entry => entry.table));
+  const missing = core.filter(table => !names.includes(table));
+  assert.equal(missing.length, 0,
+    `W-1: ${declared.length} of ${stores.length} native registrations declare TA3. Required core tables missing (${missing.length}/${core.length}): ${missing.join(', ')}`);
+  assert.deepEqual(names.slice(0, core.length), core, 'P17 2.2.1 declares the core inventory in its fixed order');
+  assert.equal(new Set(names).size, names.length, 'every TA3 table must appear once');
+  assert.deepEqual(names.slice(core.length).filter(table => !late.includes(table)), [], 'every additional table is an enumerated late store');
+  assert.deepEqual(declared.filter(entry => entry.segmentedOnly).map(entry => entry.table),
+    TA3_INSPECTION_COVERAGE.filter(entry => entry.segmentedOnly).map(entry => entry.table));
 });
 
 test('M-2: edc-ta3-ledger/1 requires the members OQ-237 checks, and the EDC\'s synthetic ledger passes those checks', () => {
@@ -208,13 +245,38 @@ test('the ten machine classes PQT-003 requires are, in order, the EDC\'s vendore
   assert.deepEqual(kinds, [...DEVIATION_MACHINE_CLASSES], `${typesFile}: the machine logic kinds differ from config/ta3-pq-cases.ts`);
 });
 
+test('O-7 import with actual CommandCenter and summary-only input withholds reconstruction, performance and manual credit', async t => {
+  const cc = path.join(defaultPlatformRoot(), 'CommandCenter');
+  sibling(path.join(cc, 'package.json'));
+  const dir = temporaryDirectory(t, 'accura-o7-cross-repo-');
+  const runDir = path.join(dir, 'summary-only');
+  const output = path.join(dir, 'qualification');
+  fs.mkdirSync(runDir);
+  const metrics = Buffer.from('{"synthetic":true}\n');
+  const summary = JSON.parse(sibling(path.join(__dirname, 'fixtures', 'deviation-detection-summary.synthetic.json')).toString('utf8'));
+  summary.artifacts = { 'metrics.json': `sha256:${createHash('sha256').update(metrics).digest('hex')}` };
+  const summaryBytes = Buffer.from(JSON.stringify(summary));
+  fs.writeFileSync(path.join(runDir, 'run-summary.json'), summaryBytes);
+  fs.writeFileSync(path.join(runDir, 'metrics.json'), metrics);
+  const results = await importBenchmarkEvidence(output, { runDir, commandCenterRoot: cc, pilotImport: false });
+  const reconstruction = results.find(row => row.testCaseId === 'BENCHMARK-RECONSTRUCTION');
+  assert.ok(reconstruction);
+  assert.equal(reconstruction.passed, false);
+  assert.equal((reconstruction.responseBody as Record<string, unknown>).reconstructionEntry, DEVIATION_RECONSTRUCTION_ENTRY);
+  assert.ok(results.every(row => !row.passed), 'no row receives credit from summary and metrics alone');
+  const evidence = loadRunnerEvidence(output);
+  const states = TA3_PQ_CASES.map(row => mappedCaseState(row.id, evidence));
+  assert.deepEqual(states, ['failed', 'not-executed', 'not-executed', 'not-executed', 'not-executed', 'manual-pending']);
+  assert.ok(summaryBytes.equals(fs.readFileSync(path.join(runDir, 'run-summary.json'))));
+  assert.ok(metrics.equals(fs.readFileSync(path.join(runDir, 'metrics.json'))));
+});
+
 test('O-7: the CommandCenter checkout holds the deviation detection scorer and its reconstruction entry', () => {
   const cc = path.join(defaultPlatformRoot(), 'CommandCenter');
   sibling(path.join(cc, 'package.json'));
-  for (const file of [DEVIATION_RECONSTRUCTION_ENTRY, 'synthetic-trial/surpass/deviations/score-detection.mjs']) {
-    const full = path.join(cc, ...file.split('/'));
-    assert.ok(fs.existsSync(full), `O-7 not landed: ${full} is missing (spec P09 8.3); a deviation detection import fails BENCHMARK-RECONSTRUCTION until it exists`);
-  }
+  const entries = ['synthetic-trial/surpass/deviations/score-detection.mjs', DEVIATION_RECONSTRUCTION_ENTRY];
+  const missing = entries.filter(file => !fs.statSync(path.join(cc, ...file.split('/')), { throwIfNoEntry: false })?.isFile());
+  assert.deepEqual(missing, [], `O-7: the P09 8.3 producer entries missing from ${cc} are ${missing.join(', ')}`);
 });
 
 // The platform inventory against the sibling heads (VAL-1/validation-platform, spec P20 4.4). A statement that
