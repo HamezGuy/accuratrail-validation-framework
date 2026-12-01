@@ -1,3 +1,5 @@
+import { caseState } from './helpers/qualification-state';
+import type { EvidenceResult } from '../runners/evidence-capture';
 import * as fs from 'fs';
 import * as path from 'path';
 import { SYSTEM_INFO } from '../config/system-info';
@@ -352,7 +354,7 @@ function ta3Rows(evidenceMap: Map<string, RunnerResult>, requirements: readonly 
     if (!cases.length) return [`${r.id}: ${r.title}`, reference, riskBadge(r.risk), r.frs.implementation, 'GAP', 'Pending', 'None', 'None', 'Pending'];
     const states = cases.map(id => { runnerCaseCheck(id); return mappedCaseState(id, evidenceMap); });
     const [result, status] = states.includes('failed') ? ['Fail', 'Non-Compliant']
-      : states.every(state => state === 'passed') ? ['Pass', 'Verified']
+      : states.every(state => state === 'passed') ? ['Runner observations passed', 'Pending']
         : states.includes('passed') ? ['Partial', 'Pending']
           : states.every(state => state === 'missing') ? ['Pending', 'Pending'] : ['Not executed', 'Pending'];
     return [`${r.id}: ${r.title}`, reference, riskBadge(r.risk), r.frs.implementation, cases.join(', '), result, evidenceDir, 'None', status];
@@ -389,35 +391,11 @@ function overlayEvidence(rows: TraceRow[], evidenceMap: Map<string, RunnerResult
     const ids = parseTestCaseIds(testCaseCol);
     if (ids.length === 0) continue;
 
-    let allPassed = true;
-    let anyTested = false;
-    let anyFailed = false;
+    const recorded=ids.flatMap(id=>evidenceMap.has(id)?[evidenceMap.get(id)!]:[]);
+    const failed=recorded.filter(row=>row.responseStatus !== undefined && caseState(row as EvidenceResult)==='failed');
+    row[5]=failed.length ? 'Failed observation: '+failed.map(r=>r.testCaseId).join(', ') : 'Controlled mapping review pending';
+    row[8]='Pending';
 
-    for (const id of ids) {
-      const evidence = evidenceMap.get(id);
-      if (evidence) {
-        anyTested = true;
-        if (!evidence.passed) {
-          anyFailed = true;
-          allPassed = false;
-        }
-      } else {
-        allPassed = false;
-      }
-    }
-
-    if (anyTested) {
-      if (anyFailed) {
-        row[5] = 'Fail';
-        row[8] = 'Non-Compliant';
-      } else if (allPassed) {
-        row[5] = 'Pass';
-        row[8] = 'Verified';
-      } else {
-        row[5] = 'Partial';
-        row[8] = 'Pending';
-      }
-    }
   }
 }
 
@@ -784,7 +762,7 @@ function buildDocument(evidenceMap: Map<string, RunnerResult>, testsLiveRoot: st
   c += '\n';
 
   c += '### Gaps Identified\n\n';
-  c += 'All previously identified SOP gaps have been remediated. See the SOP Gap Analysis (13-sop-gap-analysis.md) for the full coverage assessment.\n\n';
+  c += 'Review the SOP Gap Analysis (13-sop-gap-analysis.md) and the controlled SOP index. Closure requires a current approved procedure and evidence of its effective use.\n\n';
   const ta3Gaps = ta3.filter((row) => row[4] === 'GAP').map((row) => row[0].split(':')[0]);
   if (ta3Gaps.length) c += `TA3 requirements no runner case verifies: ${ta3Gaps.join(', ')} (see TA3 Platform Operations).\n\n`;
 

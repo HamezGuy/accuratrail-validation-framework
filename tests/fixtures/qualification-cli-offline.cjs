@@ -8,11 +8,13 @@ const originalLoad = Module._load;
 const entrypoint = path.resolve(__dirname, '../../generate.ts');
 const scenario = process.env.QUALIFICATION_CLI_TEST_SCENARIO;
 const generated = new Map();
+const testDocuments = new Set();
 const virtualFs = {
   mkdirSync() {},
   existsSync() { return false; },
   readdirSync() { return []; },
   writeFileSync() {},
+  rmSync(file) { testDocuments.delete(file); },
   symlinkSync() {},
 };
 
@@ -34,11 +36,14 @@ Module._load = function (request, parent, isMain) {
         generate(_outputDir, _workspaceRoot, options) {
           const count = (generated.get(request) || 0) + 1;
           generated.set(request, count);
+          const file = path.join(_outputDir,path.basename(request) + '.md');
           // Generator-specific options (the third argument) reach only the generator they are for.
           if (arguments.length > 2) console.log(`GENERATOR_OPTIONS ${request} ${JSON.stringify(options)}`);
           if (scenario === 'refresh-failure' && request.endsWith('06-traceability-matrix') && count === 2) {
+            console.log(testDocuments.has(file) ? 'STALE_EDITION_PRESENT' : 'INITIAL_EDITION_REMOVED');
             throw new Error('Synthetic evidence refresh failure');
           }
+          testDocuments.add(file);
         },
       };
     }

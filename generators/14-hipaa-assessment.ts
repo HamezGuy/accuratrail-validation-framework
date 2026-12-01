@@ -100,7 +100,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += markdownTable(
     ['Threat ID', 'Threat', 'Category', 'Likelihood', 'Impact', 'Risk Level', 'Mitigation Status'],
     [
-      ['THR-001', 'Unauthorized access via stolen credentials', 'External / Deliberate', 'Medium', 'High', 'High', 'Mitigated — MFA, password policy, session timeout, account lockout'],
+      ['THR-001', 'Unauthorized access via stolen credentials', 'External / Deliberate', 'Medium', 'High', 'High', 'Review password policy, session timeout and lockout on the deployed target. Independent second-factor evidence is absent.'],
       ['THR-002', 'Data breach via SQL injection', 'External / Deliberate', 'Low', 'Critical', 'High', 'Mitigated — Parameterized queries enforced; no raw SQL concatenation'],
       ['THR-003', 'Ransomware attack on infrastructure', 'External / Deliberate', 'Medium', 'Critical', 'Critical', 'Partially mitigated — AES-256 encrypted backups, cloud hosting isolation'],
       ['THR-004', 'Insider threat — unauthorized data access', 'Internal / Deliberate', 'Low', 'High', 'Medium', 'Mitigated — RBAC, audit trails, least-privilege access'],
@@ -129,7 +129,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
       ['VUL-003', 'Verbose error messages in API responses', 'Backend API', 'Medium', 'Mitigated', 'Global error handler sanitizes error messages in production mode'],
       ['VUL-004', 'Potential CSRF on state-changing API endpoints', 'Backend API', 'Medium', 'Mitigated', 'JWT-based authentication (not cookie-based); CSRF not applicable for token auth'],
       ['VUL-005', 'Audit trail storage in same database as application data', 'Database', 'Medium', 'Accepted risk', 'Database access requires separate admin credentials; audit tables have restricted write access'],
-      ['VUL-006', 'Single point of failure — single database instance', 'Infrastructure', 'High', 'Accepted risk with mitigation', 'Automated backups with tested restore procedure; cloud provider SLA for availability'],
+      ['VUL-006', 'Single point of failure — single database instance', 'Infrastructure', 'High', 'Accepted risk with mitigation', 'Obtain the backup schedule, witnessed restore and applicable cloud service agreement.'],
     ],
   );
   content += '\n';
@@ -150,7 +150,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
       ['164.312(b)', 'Audit controls', 'Required', 'Comprehensive audit trail via audit.middleware.ts and audit.service.ts. Records who, what, when, old value, new value, reason for every data change. Immutable audit log.', 'Implemented'],
       ['164.312(c)(1)', 'Integrity', 'Required', 'Data validation rules at point of entry. Audit trails preserve complete data history. Data lock/freeze prevents unauthorized modification. Checksums for export integrity.', 'Implemented'],
       ['164.312(c)(2)', 'Mechanism to authenticate ePHI', 'Addressable', 'JWT-based authentication for all API access. Password re-authentication for e-signatures. Cryptographic hash linking signatures to records.', 'Implemented'],
-      ['164.312(d)', 'Person or entity authentication', 'Required', 'Two-component authentication: unique user ID + password. Simultaneous independent sessions (devices) per account are supported (owner decision 2026-10-02): each session is tracked and verified independently (exact-session logout, refresh and audit), and a new login does not end other sessions. All of an account\'s sessions are revoked on a password change, an administrator role change, disable, lock or deletion, removal from a study, or the emergency revoke-sessions endpoint, and every session of a locked or inactive account is refused while that state lasts. Optional fingerprint recording and alerts are not enforced device binding; fingerprint-mismatch rejection is unresolved.', 'Partially addressed; independent-session and fingerprint evidence pending'],
+      ['164.312(d)', 'Person or entity authentication', 'Required', 'Account access uses a user ID and password. Simultaneous independent sessions (devices) per account are supported (owner decision 2026-10-02): each session is tracked and verified independently (exact-session logout, refresh and audit), and a new login does not end other sessions. All of an account\'s sessions are revoked on a password change, an administrator role change, disable, lock or deletion, removal from a study, or the emergency revoke-sessions endpoint, and every session of a locked or inactive account is refused while that state lasts. Optional fingerprint recording and alerts are not enforced device binding; fingerprint-mismatch rejection is unresolved.', 'Partially addressed; independent-session and fingerprint evidence pending'],
       ['164.312(e)(1)', 'Transmission security', 'Required', 'TLS 1.2+ enforced for all API communications. HTTPS required in production environment. No plaintext transmission of ePHI.', 'Implemented'],
       ['164.312(e)(2)', 'Encryption', 'Addressable', 'HTTPS encryption for all data in transit. AES-256 encryption for data at rest (backups). SSL/TLS certificates managed and renewed.', 'Implemented'],
     ],

@@ -1,7 +1,8 @@
+import { caseState, restrictedEvidence } from './helpers/qualification-state';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { OQ_CASE_IDS, OQ_NOT_AUTOMATED, OQ_SUITES, oqSuiteCaseIds } from '../config/oq-case-registry';
-import { canonicalJson, currentEvidenceMarking, DEVELOPMENT_RUN_NOTICE, loadEvidence, RUN_INTERRUPTED, type EvidenceCategory, type EvidenceResult } from '../runners/evidence-capture';
+import { canonicalJson, loadEvidence, REGISTRY_CASE_ID, type EvidenceCategory, type EvidenceResult } from '../runners/evidence-capture';
 import { IQ_CASE_IDS, PQ_CASE_IDS } from '../config/qualification-case-ids';
 import { currentReleaseIdentity, releaseStamp } from '../runners/release-identity';
 import { PART11_MAPPINGS } from './helpers/compliance-mapping';
@@ -86,21 +87,6 @@ interface QualificationEvidence {
   releaseConflict: boolean;
 }
 
-export function caseState(row: EvidenceResult): 'passed' | 'failed' | 'pending' {
-  if (row.captureError !== undefined || row.outcomeCode === 'IQ_CHECK_ERROR' || row.testCaseId.endsWith('-RUN-INTERRUPTED')) return 'failed';
-  if (row.method === 'MANUAL') return 'pending';
-  // Negative authorization checks can legitimately pass at 401/403. An absent HTTP response cannot.
-  if (/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/i.test(row.method)
-    && (!Number.isInteger(row.responseStatus) || row.responseStatus < 100 || row.responseStatus > 599)) return 'failed';
-  if (row.method === 'CONTRACT') {
-    if (row.outcomeCode === RUN_INTERRUPTED || row.outcomeCode === 'OQ_SUITE_NOT_SELECTED') return 'pending';
-    // TA3 stamps CONTRACT and a reason when a request could not reach the intended check.
-    if (!row.passed && !row.outcomeCode && row.responseStatus >= 400) return 'failed';
-    if (!row.passed || row.responseStatus === 0 && row.responseBody === null) return 'pending';
-  }
-  return row.passed ? 'passed' : 'failed';
-}
-
 function readQualification(source: ReleaseGateEvidenceSource): QualificationEvidence {
   const byCase = new Map<string, EvidenceResult>();
   const byCategory = new Map<EvidenceCategory, readonly EvidenceResult[]>();
@@ -122,34 +108,6 @@ function readQualification(source: ReleaseGateEvidenceSource): QualificationEvid
     }
   }
   return { byCase, byCategory, releaseConflict: releases.size > 1 };
-}
-
-/** The run marks its top-level records. Derived cases can also cite records already marked at source. */
-function restrictedEvidence(rows: readonly EvidenceResult[]): string[] {
-  if (!rows.length) return [];
-  const run = currentEvidenceMarking();
-  let development = run?.retained === false;
-  let synthetic = run?.synthetic === true;
-  const stamps = new Set<string>();
-  const pending = [...rows];
-  const seen = new Set<EvidenceResult>();
-  while (pending.length) {
-    const row = pending.pop()!;
-    if (!row || seen.has(row)) continue;
-    seen.add(row);
-    if (row.releaseUnderTest) stamps.add(canonicalJson(row.releaseUnderTest, 'supporting release stamp'));
-    development ||= row.retention === DEVELOPMENT_RUN_NOTICE;
-    synthetic ||= row.synthetic === true;
-    if (Array.isArray(row.relatedEvidence)) {
-      for (const related of row.relatedEvidence) pending.push(related);
-    }
-  }
-  const reasons: string[] = [];
-  if (stamps.size > 1) reasons.push('Conflicting release identities in supporting exchanges');
-  if (currentReleaseIdentity()?.framework.dirty === true) reasons.push('Framework checkout has uncommitted changes');
-  if (development) reasons.push(DEVELOPMENT_RUN_NOTICE);
-  if (synthetic) reasons.push('Synthetic engineering evidence requires separate release qualification');
-  return reasons;
 }
 
 function evaluate(gate: Gate, source: ReleaseGateEvidenceSource, evidence: QualificationEvidence): GateResult {
@@ -174,17 +132,19 @@ function evaluate(gate: Gate, source: ReleaseGateEvidenceSource, evidence: Quali
     }
   }
   // A complete case census still cannot clear a failed setup, session, cleanup or interrupted run.
-  const runRows = gate.wholeRun && evidence.byCategory.get(gate.wholeRun);
+  const runRows = gate.wholeRun ? evidence.byCategory.get(gate.wholeRun) : [
+    ...new Set(ids.map(id=>sources[id.split('-')[0] as keyof typeof sources]).filter(Boolean))
+  ].flatMap(category=>(evidence.byCategory.get(category) ?? []).filter(row=>!REGISTRY_CASE_ID.test(row.testCaseId)));
   for (const row of runRows ?? []) {
     if (ids.includes(row.testCaseId)) continue;
     const state = caseState(row);
     if (state === 'failed') failures.push(row.testCaseId);
     if (state === 'pending') outstanding.push(row.testCaseId);
   }
-  const restrictions = restrictedEvidence(runRows ?? requiredRows);
+  const restrictions = restrictedEvidence([...requiredRows,...(runRows ?? [])]);
   if (ids.length) detail.push(`${passed} of ${ids.length} required runner cases passed`);
   if (failures.length) detail.push(`Failed: ${failures.join(', ')}`);
-  if (outstanding.length) detail.push(`${outstanding.length} missing, unexecuted or awaiting manual evidence`);
+  if (outstanding.length) detail.push(`${outstanding.length} missing, unexecuted or awaiting manual evidence: ${outstanding.join(', ')}`);
   if (missingStamp) detail.push('Release identity missing on passing evidence');
   if (evidence.releaseConflict && ids.length) detail.push('Conflicting release or framework identities');
   detail.push(...restrictions);
@@ -209,6 +169,7 @@ export function generate(outputDir: string, _workspaceRoot: string, source: Rele
   });
   content += tableOfContents(['Purpose', 'Release Gate Checklist', 'Release Decision', 'Approval Signatures'].map(title => ({ level: 1, title }))) + '\n' + hr();
   content += section(2, 'Purpose');
+  content += `Release identity SHA-256: ${currentReleaseIdentity()?.identityHash ?? 'No target selected for this report'}.\n\n`;
   content += 'QA uses this checklist to review the declared release and its intended uses. A test gate passes when its required cases have passing release evidence for the same release. Development runs and captures marked as synthetic engineering evidence can show passing tests while the release gate stays open. The full protocol census includes suites omitted from a run. QA records justified exclusions, witnessed manual results, deviations, risk acceptances and approvals in the controlled release record.\n\n';
   content += section(2, 'Release Gate Checklist');
   content += markdownTable(['#', 'Gate Item', 'Status', 'Evidence / Reference', 'Release-Blocking?'], gates.map((gate, index) => [

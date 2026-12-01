@@ -289,7 +289,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       patientSafetyImpact: 'Failed disaster recovery could permanently disrupt an ongoing clinical trial, preventing safety monitoring of enrolled patients.',
       dataIntegrityImpact: 'An inconsistent restore could silently corrupt data relationships, creating subtle data integrity issues that are difficult to detect.',
       mitigationControls: ['backup.service.ts restore() with checksum comparison', 'Post-restore integrity verification', 'Documented DR procedures', 'Periodic DR drills'],
-      residualRisk: 'Medium — Restore procedures verified but DR drill frequency should increase.',
+      residualRisk: 'Pending witnessed restore and measured recovery time on the selected release.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Failed recovery from disaster directly threatens ongoing patient safety monitoring.',
     },
@@ -316,7 +316,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       patientSafetyImpact: 'Exposed ePHI could lead to patient identification, causing discrimination, stigmatization, or insurance denial.',
       dataIntegrityImpact: 'Unencrypted ePHI storage violates HIPAA §164.312(a)(2)(iv) and exposes the organization to breach notification obligations.',
       mitigationControls: ['PostgreSQL volume-level encryption', 'AES-256-GCM for backup files', 'Encryption key management with rotation schedule', 'No plaintext ePHI storage permitted', 'Infrastructure-level encryption verification'],
-      residualRisk: 'Low — Encryption at rest verified at infrastructure level.',
+      residualRisk: 'Pending review of deployed at-rest configuration and recovery evidence.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Unencrypted ePHI storage creates direct patient harm risk through data exposure.',
     },
@@ -456,7 +456,7 @@ function buildCriticalMitigations(criticalFeatures: FeatureRisk[]): MitigationCo
     },
     'FEAT-091': {
       controls: 'backup.service.ts restore() with checksum comparison; post-restore integrity verification; documented DR procedures; periodic DR drills',
-      residualRisk: 'Medium — restore procedures verified but DR drills should increase frequency',
+      residualRisk: 'Pending witnessed restore and measured recovery time on the selected release.',
     },
     'FEAT-110': {
       controls: 'randomization-engine.service.ts with sealed allocation lists; blinded assignment generation; allocation concealment enforced; all randomization events audit-logged',
@@ -468,7 +468,7 @@ function buildCriticalMitigations(criticalFeatures: FeatureRisk[]): MitigationCo
     },
     'FEAT-150': {
       controls: 'PostgreSQL volume-level encryption; AES-256-GCM for backup files; encryption key management with rotation; no plaintext ePHI storage',
-      residualRisk: 'Low — encryption at rest verified at infrastructure level',
+      residualRisk: 'Pending review of deployed at-rest configuration and recovery evidence.',
     },
     'FEAT-151': {
       controls: 'TLS 1.2+ enforced on all API endpoints; HSTS headers configured; certificate management via infrastructure; HTTP-to-HTTPS redirect enforced',

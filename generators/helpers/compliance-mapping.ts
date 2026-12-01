@@ -1,4 +1,6 @@
 import { mappedCaseState, runnerCaseCheck, type MappedCaseState, type RunnerResult } from './evidence-linker';
+import { caseState, restrictedEvidence } from './qualification-state';
+import { REGISTRY_CASE_ID, type EvidenceResult } from '../../runners/evidence-capture';
 import { E6_R3_REFERENCES, e6r3, type E6R3Key } from '../../config/regulatory-scope';
 import { OQ_SUITES, oqSuiteCaseIds } from '../../config/oq-case-registry';
 import { TA3_OQ_CASES } from '../../config/ta3-oq-cases';
@@ -133,7 +135,18 @@ export function deriveComplianceStatus(mapping: ComplianceMapping, evidenceMap: 
   const states = mapping.testCaseIds.map(id => [id, mappedCaseState(id, evidenceMap)] as const);
   const named = (...wanted: MappedCaseState[]) => states.filter(([, state]) => wanted.includes(state)).map(([id]) => id).join(', ');
   if (states.some(([, state]) => state === 'failed')) return `FAIL (${named('failed')})`;
-  if (states.every(([, state]) => state === 'passed')) return 'PASS — every mapped case passed';
+  if (states.every(([, state]) => state === 'passed')) {
+    const prefixes=new Set(mapping.testCaseIds.map(id=>id.split('-')[0]));
+    const runRows=[...evidenceMap.values()].filter(r=>prefixes.has(r.testCaseId.split('-')[0]) && !REGISTRY_CASE_ID.test(r.testCaseId));
+    const failed=runRows.filter(r=>r.responseStatus!==undefined && caseState(r as EvidenceResult)==='failed');
+    if (failed.length) return 'FAIL — supporting run failed: '+failed.map(r=>r.testCaseId).join(', ');
+    const required=mapping.testCaseIds.map(id=>evidenceMap.get(id)!);
+    const holds=restrictedEvidence([...required,...runRows] as EvidenceResult[]);
+    if (required.some(r=>!r.releaseUnderTest)) holds.push('Release identity missing');
+    if (runRows.some(r=>!r.passed)) holds.push('Supporting run incomplete');
+    if (holds.length) return 'Incomplete — '+holds.join('. ');
+    return 'PASS — every mapped case passed';
+  }
   if (states.every(([, state]) => state === 'missing' || state === 'not-executed')) return 'Pending — mapped cases not executed';
   if (states.some(([, state]) => state === 'manual-pending')) return `Manual verification pending (${named('manual-pending')})`;
   return `Incomplete — not executed: ${named('missing', 'not-executed')}`;

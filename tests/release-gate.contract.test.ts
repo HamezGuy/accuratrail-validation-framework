@@ -3,13 +3,20 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { generate, type ReleaseGateEvidenceSource } from '../generators/16-release-gate-checklist';
+import { generate as reportSummary } from '../generators/12-validation-summary';
+import { generate as executionRecords } from '../generators/20-test-execution-records';
 import { IQ_CASE_IDS, PQ_CASE_IDS } from '../config/qualification-case-ids';
 import { OQ_CASE_IDS } from '../config/oq-case-registry';
 import { currentEvidenceMarking, DEVELOPMENT_RUN_NOTICE, saveEvidence, setEvidenceMarking, type EvidenceCategory, type EvidenceResult } from '../runners/evidence-capture';
-import { releaseIdentityFromInputs, releaseStamp } from '../runners/release-identity';
+import { releaseIdentityFromInputs, releaseStamp, setReleaseIdentity } from '../runners/release-identity';
 import { temporaryDirectory } from './generated-documents';
 
-const stamp = releaseStamp(releaseIdentityFromInputs({ api: 'a'.repeat(40), ui: 'b'.repeat(40), core: 'c'.repeat(40) }));
+const deployed={api:'a'.repeat(40),ui:'b'.repeat(40),core:'c'.repeat(40),training:'none'};
+const selected={...releaseIdentityFromInputs(deployed),framework:{commit:'f'.repeat(40),dirty:false},
+  target:{url:'https://fixture.invalid/health',status:200,observedAt:'2026-11-30T00:00:00Z',release:deployed}};
+const stamp=releaseStamp(selected);
+test.beforeEach(()=>setReleaseIdentity(selected));
+test.afterEach(()=>setReleaseIdentity(undefined));
 function row(testCaseId: string, override: Partial<EvidenceResult> = {}): EvidenceResult {
   return { testCaseId, timestamp: '2026-11-30T00:00:00Z', endpoint: '/fixture', method: 'GET', responseStatus: 200,
     responseBody: {}, passed: true, notes: 'Synthetic qualification fixture', releaseUnderTest: stamp, ...override };
@@ -49,6 +56,12 @@ test('five unrelated passed records cannot clear IQ, PQ/UAT or restoration throu
   assert.match(gate(document, 'Required SOPs approved'), /Document missing/);
   assert.match(document, /\| PASS \| 0 \|/);
   assert.match(document, /24 gate\(s\) require controlled disposition/);
+  reportSummary(dir,dir); executionRecords(dir,dir);
+  const summary=fs.readFileSync(path.join(dir,'12-validation-summary.md'),'utf8');
+  const execution=fs.readFileSync(path.join(dir,'20-test-execution-records.md'),'utf8');
+  assert.match(summary,/5 of \d+ required IQ\/OQ\/PQ cases recorded, 5 runner passes/);
+  assert.match(execution,/3 of 36 required cases recorded/);
+  assert.doesNotMatch(summary+execution,/5 registry cases executed, 5 passed \(100|All acceptance criteria were met|✅ Complete/);
   const counts = [...document.matchAll(/^\| (?:PASS|FAIL|Incomplete|Pending) \| (\d+) \|$/gm)];
   assert.equal(counts.reduce((total, match) => total + Number(match[1]), 0), 24);
 });
@@ -101,6 +114,7 @@ test('export needs the PDF, audit, CSV and native source evidence from the same 
   const other = releaseStamp(releaseIdentityFromInputs({ api: 'd'.repeat(40), ui: 'b'.repeat(40), core: 'c'.repeat(40) }));
   assert.equal(status(report(t, { oq, pq: [row('PQ-035', { releaseUnderTest: other })] }), 'Record export tested'), 'Incomplete');
   assert.equal(status(report(t, { oq, pq: [row('PQ-035', { relatedEvidence: [row('SOURCE-EXCHANGE', { releaseUnderTest: other })] })] }), 'Record export tested'), 'Incomplete');
+  assert.equal(status(report(t, {oq:[...oq,row('OQ-AUTH-CLEANUP',{method:'CONTRACT',passed:false})],pq:[row('PQ-035')]}),'Record export tested'),'FAIL');
   assert.throws(() => report(t, { oq: [...oq, row('PQ-035')] }), /belongs outside oq evidence/);
 });
 
@@ -157,4 +171,15 @@ test('the active run marking also applies when the source returns unmarked recor
   const checklist = report(t, { iq: IQ_CASE_IDS.map(id => row(id)) });
   assert.equal(status(checklist, 'IQ passed'), 'Incomplete');
   assert.match(gate(checklist, 'IQ passed'), /Synthetic engineering evidence/);
+});
+
+test('dirty, unobserved and mismatched targets and unbound sources keep gate open',t=>{
+  const rows=IQ_CASE_IDS.map(id=>row(id));
+  setReleaseIdentity({...selected,framework:{commit:'f'.repeat(40),dirty:true}});
+  assert.match(gate(report(t,{iq:rows}),'IQ passed'),/Framework checkout is dirty/);
+  setReleaseIdentity(undefined);
+  assert.match(gate(report(t,{iq:rows}),'IQ passed'),/unconfirmed at the target/);
+  setReleaseIdentity(selected);
+  assert.match(gate(report(t,{iq:[row('IQ-001',{relatedEvidence:[row('SOURCE-EXCHANGE',{responseBody:{sourceBinding:{verified:false}}})]}),...rows.slice(1)]}),'IQ passed'),/Source-to-release binding unverified/);
+  assert.match(gate(report(t,{iq:[row('IQ-001',{responseBody:{sourceBinding:{verified:false}}}),...rows.slice(1)]}),'IQ passed'),/Source-to-release binding unverified/);
 });

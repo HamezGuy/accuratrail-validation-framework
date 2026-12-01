@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { caseState } from '../generators/16-release-gate-checklist';
+import { caseState, EXPECTED_CASES } from '../generators/helpers/qualification-state';
 import { PART11_MAPPINGS } from '../generators/helpers/compliance-mapping';
 import { VALIDATION_PACKAGE_REQUIREMENT } from '../generators/helpers/tmf-filing';
 import { canonicalJson, isRecord, requireEvidenceResults, strictObject } from './evidence-capture';
@@ -113,8 +113,17 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
       if (category.category === 'oq' && result.testCaseId === exampleId) samples.push({runnerOutcome: outcome,
         originalRecordSha256: sha256(canonicalJson(result, 'original record'))});
     }
-    return {category:category.category,total:records.length,reportedPassed:category.passed,...counts};
+    const expected = EXPECTED_CASES[category.category] ?? [];
+    const recorded = new Set(records.map(r => r.testCaseId));
+    const missingCases = expected.filter(id => !recorded.has(id)).length;
+    return {category:category.category,total:records.length,reportedPassed:category.passed,requiredCases:expected.length,missingCases,...counts};
+
   });
+  for (const category of ['iq','oq','pq'] as const) {
+    if (qualification.some(c => c.category === category)) continue;
+    const expected = EXPECTED_CASES[category]!.length;
+    qualification.push({category,total:0,reportedPassed:0,passed:0,failed:0,pending:0,requiredCases:expected,missingCases:expected});
+  }
   const holds: string[] = [];
   if (manifest.synthetic) holds.push('Synthetic engineering evidence');
   if (!manifest.executed) holds.push('No qualification executed');
@@ -130,8 +139,8 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
     : 'W-1 inspection inventory requires its release-bound suite 18 case and original-row evidence.');
   holds.push('O-7 deviation performance claims require the retained scorer, reconstruction and PQT-001 through PQT-006; QA determines applicability.');
   for (const category of ['iq','oq','pq'] as const) {
-    const run = manifest.categories.find(c => c.category === category);
-    if (!run || !run.total || run.failed) holds.push(category.toUpperCase() + ' requires case reconciliation and controlled disposition');
+    const run = qualification.find(c => c.category === category);
+    if (!run || !run.total || run.failed || run.pending || run.missingCases) holds.push(category.toUpperCase() + ' requires case reconciliation and controlled disposition');
   }
   return { contract: 'validation-recipient-copy/1' as const, product: 'AccuraTrial Electronic Data Capture System',
     intendedUse: 'Supplier validation evidence for electronic clinical trial data capture within the selected release and sponsor-defined study workflows.',
@@ -145,10 +154,39 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
     inspection: 'Supplier QA controls access to the original signed records and the sealed qualification package.',
     authorization: 'Issue and delivery are governed separately. Verify the exact edition and parent against the controlled disclosure record.' };
 }
+/** Printable representation derived exclusively from the same constrained projection as the JSON edition. */
+export function readableCopy(copy: ReturnType<typeof prepareCopy>): Buffer {
+  const s=copy.selection;
+  const lines = ['# AccuraTrial EDC validation evidence', '', copy.classification + ' · ' + s.audience, '',
+    '| Edition | Recipient reference | Prepared (UTC) | Review due (UTC) |',
+    '|---|---|---|---|', `| ${s.editionId} | ${s.recipientId} | ${s.preparedAt} | ${s.reviewDueAt} |`, '',
+    copy.intendedUse, '', '**Release identity SHA-256** ' + (copy.parent.releaseIdentityHash ?? 'Unconfirmed'),
+    '', '**Sealed parent manifest SHA-256** ' + copy.parent.manifestSha256,
+    '', '**Package SHA-256** ' + copy.parent.packageHash,
+    ...(s.predecessorSha256 ? ['', '**Predecessor copy SHA-256** ' + s.predecessorSha256] : []),
+    '', '## Qualification observed', '', '| Category | Records | Passed with release identity | Failed | Pending records | Required cases | Unobserved cases |',
+    '|---|---:|---:|---:|---:|---:|---:|', ...copy.qualification.map(r=>`| ${r.category} | ${r.total} | ${r.passed} | ${r.failed} | ${r.pending} | ${r.requiredCases || '—'} | ${r.requiredCases ? r.missingCases : '—'} |`),
+    '', '## Limitations and open decisions', '', ...copy.limitations.map(l=>'- ' + l),
+    '', '## Control trace', '', `Section ${copy.sampleTrace.regulatorySection} · ${copy.sampleTrace.control} · Case ${copy.sampleTrace.caseId}`,
+    '', 'Observed result: ' + (copy.sampleTrace.sample?.runnerOutcome ?? 'Unexecuted'),
+    '', 'Retained record SHA-256: ' + (copy.sampleTrace.sample?.originalRecordSha256 ?? 'Unavailable'),
+    '', 'Original results file SHA-256: ' + (copy.sampleTrace.originalFileSha256 ?? 'Unavailable'), '', copy.sampleTrace.disposition,
+    '', '## Responsibilities', '', '| Accountable party | Responsibilities |', '|---|---|',
+    ...Object.entries(copy.controls).map(([role,items])=>`| ${({supplierQA:'Supplier QA',sponsor:'Sponsor',documentControl:'Document control'})[role as keyof typeof copy.controls]} | ${items.join('. ')} |`),
+    '', '## Controlled index', '', '| Document | Original SHA-256 |', '|---|---|',
+    ...copy.index.map(row=>`| ${row.documentId} | ${row.originalSha256 ?? 'Unavailable'} |`),
+    ...Object.entries(s.controlledOriginals ?? {}).map(([id,hash])=>`| ${id} | ${hash} |`),
+    ...(s.deployment ? ['', 'The observed training route is ' + s.deployment.trainingRoute + '. Clinical duty is ' + s.deployment.clinicalDuty
+      + '. Imported-study duty is ' + s.deployment.importedStudyDuty + '. Configuration review is due ' + s.deployment.reviewDueAt + '.'] : []),
+    '', '## Verification and custody', '', copy.inspection, '', copy.authorization, '',
+    'Ask document control to compare the SHA-256 of this exact file with the independently approved filing. The reproducible projection is identified by SHA-256 ' + sha256(documentBytes(copy)) + '.'];
+  return Buffer.from(lines.join('\n') + '\n','utf8');
+}
 export function verifyCopy(bytes: Buffer, directory: string, selection: CopySelection, reader: MasterReader = retainedMaster) {
   const expected = prepareCopy(directory, selection, reader);
-  requireFact(documentBytes(expected).equals(bytes), 'Recipient copy bytes differ from the selected edition and parent.');
-  return {copy: expected, sha256: sha256(bytes)};
+  const representation = documentBytes(expected).equals(bytes) ? 'json' : readableCopy(expected).equals(bytes) ? 'markdown' : null;
+  requireFact(representation, 'Recipient copy bytes differ from the selected edition and parent.');
+  return {copy: expected, representation, sha256: sha256(bytes)};
 }
 export function verifyPriorEdition(previous: {directory:string; bytes:Buffer; selection:CopySelection}, next: {directory:string; bytes:Buffer; selection:CopySelection},
   reader: MasterReader = retainedMaster) {

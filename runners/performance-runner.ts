@@ -21,11 +21,11 @@ async function testHealthResponseTime(baseUrl: string): Promise<EvidenceResult> 
 
 async function testLoginResponseTime(baseUrl: string, { username, password }: Credentials): Promise<EvidenceResult> {
   const maxMs = 1000;
-  const { evidence: r } = await login(baseUrl, username, password, 'PERF-002');
+  const { evidence: r, session } = await login(baseUrl, username, password, 'PERF-002');
   const durationMs = r.durationMs ?? 0;
-  r.passed = (r.responseStatus === 200 || r.responseStatus === 401) && durationMs < maxMs;
+  r.passed = Boolean(session) && r.responseStatus === 200 && r.durationMs !== undefined && durationMs < maxMs;
   r.responseBody = { durationMs };
-  r.notes = `Login endpoint responded in ${durationMs}ms (threshold: ${maxMs}ms) — ${durationMs < maxMs ? 'PASS' : 'FAIL: too slow'}`;
+  r.notes = `Login returned HTTP ${r.responseStatus} in ${durationMs}ms; an authenticated session is required within ${maxMs}ms.`;
   return r;
 }
 

@@ -17,7 +17,7 @@ import { generate as generateTraceability } from '../generators/06-traceability-
 import { generate as generateSummary } from '../generators/12-validation-summary';
 import { generate as generateRegulatoryMap } from '../generators/18-regulatory-requirements-map';
 import { generate as generateCsa } from '../generators/19-csa-feature-assurance';
-import { temporaryDirectory } from './generated-documents';
+import { generateAllDocuments, temporaryDirectory } from './generated-documents';
 
 /** The TA3 requirements, records and mappings of TA3 plan item VAL-1 (spec P20 3.6). */
 
@@ -147,8 +147,9 @@ test('the generated URS and FRS carry the TA3 requirements, their ICH E6(R3) ref
   assert.ok(frs.includes('## Lab-to-Endpoint Pilot (FRS-108 to FRS-132)'));
   const ursIds = new Set(ursRows.filter(cells => cells.length === 6).map(cells => cells[0]));
   const frsRows = rows(frs, 'FRS-');
-  // Every FRS, old or new, cites an existing URS, and every TA3 and pilot URS has its FRS.
-  for (const [frsId, ursRef] of frsRows) assert.ok(ursIds.has(ursRef), `${frsId} cites ${ursRef}`);
+  // Explicit gaps stay visible; every asserted reference must exist.
+  for (const [frsId, ursRef] of frsRows) assert.ok(ursRef==='Mapping pending' || ursIds.has(ursRef), `${frsId} cites ${ursRef}`);
+  assert.match(frs, /\| FRS-006 \| URS-005 \|/);
   for (const requirement of [...TA3_REQUIREMENTS, ...PILOT_REQUIREMENTS]) {
     const row = frsRows.find(cells => cells[0] === requirement.frs.id);
     assert.ok(row, requirement.frs.id);
@@ -232,7 +233,7 @@ test('the TA3 traceability rows and CSA records read each case\'s retained state
   }
   // Result and Status columns.
   const state = (id: string) => [row(id)[5], row(id)[8]];
-  assert.deepEqual(state('URS-084'), ['Pass', 'Verified']);
+  assert.deepEqual(state('URS-084'), ['Runner observations passed', 'Pending']);
   assert.deepEqual(state('URS-081'), ['Fail', 'Non-Compliant']);
   assert.deepEqual(state('URS-096'), ['Partial', 'Pending']);
   // NO_TA3_PLAN is a setup gap: it never reads as a release failure.
@@ -294,13 +295,13 @@ test('the validation summary and the regulatory map report the E6(R3) topics and
     const e6 = (key: keyof typeof E6_R3_REFERENCES) => rows(content, `${e6r3(key)} |`)[0];
     const use = (title: string) => rows(content, '').find(cells => cells[1] === title)!;
     // Suite 14 passed in full; OQ-207 failed; everything else recorded NO_TA3_PLAN.
-    assert.match(e6('protocolAndRecords')[2], /^PASS . every mapped case passed$/, file);
+    assert.match(e6('protocolAndRecords')[2], /^Incomplete .*Release identity missing/, file);
     assert.match(e6('dataCapture')[2], /^FAIL \(OQ-207\)$/, file);
     assert.match(e6('gcp')[2], /^Pending . no executed case verifies this section$/, file);
     assert.match(e6('blinding')[2], /^Pending . mapped cases not executed$/, file);
     // auditTrails: its base-suite cases have no evidence here, OQ-212 recorded not executed.
     assert.match(e6('auditTrails')[2], /^Pending . mapped cases not executed$/, file);
-    assert.match(use('The governing protocol version per site and planned visit')[2], /^PASS/, file);
+    assert.match(use('The governing protocol version per site and planned visit')[2], /^Incomplete .*Release identity missing/, file);
     assert.match(use('Deviation detection on save and in the sweep')[2], /^FAIL \(OQ-207\)$/, file);
     assert.match(use('Timed escalation under a signed, reviewed policy')[2], /^Pending . mapped cases not executed$/, file);
     assert.match(use('Inspection copies of the TA3 records')[3], /^OQ-239, OQ-240, OQ-241, OQ-242, OQ-243, OQ-244 /, file);
@@ -313,4 +314,15 @@ test('the validation summary and the regulatory map report the E6(R3) topics and
   assert.match(summary, /- TA3 platform operations \(suites 13 to 18\)/);
   // The regulatory map names the FDA draft guidance the deviation suites rest on.
   assert.match(generated(directory, '18-regulatory-requirements-map.md'), /\| Protocol Deviations for Clinical Investigations of Drugs, Biological Products, and Devices \(draft\) \| December 2024 \|/);
+});
+
+test('empty generated records contain no simulated deviations, disposition, second factor, or fictitious runner ranges', t => {
+  const directory = temporaryDirectory(t, 'accura-control-truth-');
+  const reports = generateAllDocuments(directory);
+  for (const [name,text] of reports) {
+    assert.doesNotMatch(text,/\[EXAMPLE\] (?:DEV|CAPA)-|All previously identified SOP gaps have been remediated|Mitigated — MFA|restore procedures verified|RTO < 4 hours/i,name);
+  }
+  assert.match(reports.get('10-deviation-log.md')!, /No controlled deviations were supplied/);
+  assert.match(reports.get('11-capa-records.md')!, /No controlled CAPA records were supplied/);
+  assert.doesNotMatch(reports.get('18-regulatory-requirements-map.md')!, /ADM-0[012]\d|SEC-0[23456]\d|DR-010/);
 });

@@ -177,17 +177,6 @@ export function generate(outputDir: string, workspaceRoot: string): void {
       ? `(${discoveredRoutes.length} routes discovered from codebase analysis)`
       : '(Route collector unavailable — using known implementation paths from architecture documentation)';
 
-  const allFrs = [
-    ...authFrs(),
-    ...auditFrs(),
-    ...esigFrs(),
-    ...dataFrs(),
-    ...workflowFrs(),
-    ...hipaaFrs(),
-    ...ta3Frs(),
-    ...ta3Frs(PILOT_REQUIREMENTS),
-  ];
-
   let content = '';
 
   content += documentHeader({
@@ -248,6 +237,17 @@ export function generate(outputDir: string, workspaceRoot: string): void {
     ['Lab-to-Endpoint Pilot (FRS-108 to FRS-132)', ta3Frs(PILOT_REQUIREMENTS)],
   ];
 
+  // The original base requirement table assigned case numbers without a reviewed semantic trace.
+  // Preserve requirements while QA reconciles their source, intended use and exact acceptance case.
+  for (const [,entries] of categories.slice(0,6)) {
+    for (const row of entries) {
+      if (['FRS-005','FRS-015'].includes(row[0])) continue; // Explicit device recording and per-session revocation contracts.
+      row[1]=row[0]==='FRS-006' ? 'URS-005' : 'Mapping pending';
+      row[3]='Implementation readback pending';
+      row[4]='Case mapping pending';
+    }
+  }
+  const allFrs=categories.flatMap(([,entries])=>entries);
   for (const [title, entries] of categories) {
     content += section(2, title);
     content += markdownTable(
@@ -273,7 +273,7 @@ export function generate(outputDir: string, workspaceRoot: string): void {
     ['Metric', 'Value'],
     [
       ['Total FRS Entries', String(allFrs.length)],
-      ['URS Requirements Covered', String(new Set(allFrs.map((f) => f[1])).size)],
+      ['URS Requirements Covered', String(new Set(allFrs.map((f) => f[1]).filter(ref=>ref!=='Mapping pending')).size)],
       ['Verification Methods Referenced', String(new Set(allFrs.map((f) => f[4])).size)],
     ],
   );

@@ -52,6 +52,8 @@ test('both master readers produce exactly the same allowlisted edition and rejec
     assert.throws(()=>verifyCopy(bytes,pkg.dir,{...selection,recipientId:selection.editionId},reader),/bytes differ/);
   }
   assert.ok(copy.limitations.includes('Synthetic engineering evidence'));
+  assert.deepEqual(copy.qualification.filter(r=>r.requiredCases).map(r=>[r.category,r.requiredCases,r.missingCases]).sort(),[['iq',36,36],['oq',244,243],['pq',41,41]]);
+  assert.ok(copy.limitations.includes('OQ requires case reconciliation and controlled disposition'));
   assert.equal(copy.sampleTrace.sample?.runnerOutcome,'pending');
   assert.doesNotMatch(bytes.toString(),/answerKey|private-fixture|private-label|acc_training|[A-Za-z]:\\/);
   assert.throws(()=>prepareCopy(pkg.dir,selection,{...fake,read:()=>Buffer.from('[]')}),/changed/);
@@ -60,6 +62,13 @@ test('both master readers produce exactly the same allowlisted edition and rejec
   fs.writeFileSync(selected,JSON.stringify(selection));
   await main(['prepare',pkg.dir,selected,output]);
   await main(['verify',pkg.dir,selected,output]);
+  const printable=path.join(pkg.root,'recipient.md');
+  await main(['render',pkg.dir,selected,printable]);
+  await main(['verify',pkg.dir,selected,printable]);
+  const human=fs.readFileSync(printable);
+  assert.match(human.toString(),/Synthetic engineering evidence/);
+  assert.doesNotMatch(human.toString(),/answerKey|private-fixture|private-label|acc_training|[A-Za-z]:\\/);
+  assert.equal(verifyCopy(human,pkg.dir,selection).representation,'markdown');
   await assert.rejects(main(['prepare',pkg.dir,selected,output]),/EEXIST/);
   await assert.rejects(main(['prepare',pkg.dir,selected,path.join(pkg.dir,'new-copy')]),/outside/);
   assert.deepEqual(fs.readFileSync(output),bytes);

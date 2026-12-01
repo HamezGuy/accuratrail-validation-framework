@@ -122,16 +122,11 @@ function softwareInstallationCases(): IqTestCase[] {
     },
     {
       id: 'IQ-007',
-      title: 'All npm dependencies installed without vulnerabilities',
-      requirement: 'Dependency tree is complete and free of known critical/high vulnerabilities',
+      title: 'Backend dependency directory is present in the selected checkout',
+      requirement: 'Source inspection with release-specific installation evidence reviewed separately.',
       cfr: '§11.10(a) — Validation',
-      steps: [
-        `Run \`npm audit\` in the ${SYSTEM_INFO.projectPaths.backend} directory.`,
-        `Run \`npm audit\` in the ${SYSTEM_INFO.projectPaths.frontend} directory.`,
-        'Verify no critical or high severity vulnerabilities are reported.',
-        'If vulnerabilities exist, document them with justification or remediation plan.',
-      ],
-      expectedResult: 'No critical or high severity npm vulnerabilities, or all documented with remediation.',
+      steps: ['Inspect the dependency directory of the selected API checkout.'],
+      expectedResult: 'The directory exists. Installed versions, dependency integrity and vulnerability analysis require separate evidence.',
       evidence: 'See evidence/iq/IQ-007.json',
     },
     {
@@ -232,15 +227,11 @@ function databaseInstallationCases(): IqTestCase[] {
     },
     {
       id: 'IQ-014',
-      title: 'acc_queries table exists',
-      requirement: 'Data query management table is present for clinical data discrepancy workflow',
+      title: 'Query-related text in the API migration source',
+      requirement: 'Source inspection with release-specific installation evidence reviewed separately.',
       cfr: '§11.10(e) — Audit trails',
-      steps: [
-        'Query information_schema.tables for acc_queries.',
-        'Verify required columns: id, study_id, subject_id, form_id, field_name, query_text, status, created_by, assigned_to, created_at, resolved_at.',
-        'Verify status column supports workflow states (OPEN, ANSWERED, CLOSED, CANCELLED).',
-      ],
-      expectedResult: 'acc_queries table exists with full query workflow support.',
+      steps: ['Inspect the migration source for the query text pattern used by the IQ runner.'],
+      expectedResult: 'A matching source fragment is located. The installed query schema and constraints require a database readback.',
       evidence: 'See evidence/iq/IQ-014.json',
     },
     {
@@ -318,18 +309,11 @@ function configurationCases(): IqTestCase[] {
   return [
     {
       id: 'IQ-019',
-      title: 'HTTPS/TLS configured on the target under test',
-      requirement: 'All traffic to the target under test is encrypted via HTTPS/TLS',
+      title: 'Part 11 middleware source file is present',
+      requirement: 'Source inspection with release-specific installation evidence reviewed separately.',
       cfr: '§11.10(c) — Protection of records; HIPAA §164.312(e)(1)',
-      steps: [
-        `Attempt an HTTP connection to the target under test, API ${recordedTargetUrl()}.`,
-        'Verify HTTP redirects to HTTPS or is refused.',
-        'Connect via HTTPS to the same target.',
-        'Verify TLS certificate is valid and not expired.',
-        'Verify TLS version is 1.2 or higher.',
-        'A test stack served over plain HTTP does not meet this case; the production installation\'s TLS is verified only by a run whose target is production.',
-      ],
-      expectedResult: 'The target under test enforces HTTPS with a valid TLS 1.2+ certificate.',
+      steps: ['Inspect the selected API checkout for the Part 11 middleware file.'],
+      expectedResult: 'The source exists. A TLS handshake and configuration review on the target under test remain separate checks.',
       evidence: 'See evidence/iq/IQ-019.json',
     },
     {

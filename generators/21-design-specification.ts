@@ -1,5 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { collectMigrations } from '../collectors/migration-collector';
+import { collectRoutes } from '../collectors/route-collector';
 import { SYSTEM_INFO } from '../config/system-info';
 import { e6r3 } from '../config/regulatory-scope';
 import {
@@ -14,7 +16,7 @@ import {
 const DOC_DATE = new Date().toISOString().split('T')[0];
 const DOC_YEAR = new Date().getFullYear();
 
-export function generate(outputDir: string, _workspaceRoot: string): void {
+export function generate(outputDir: string, workspaceRoot: string): void {
   let c = '';
 
   c += documentHeader({
@@ -59,21 +61,10 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
 
   // Database Design
   c += section(2, 'Database Design');
-  c += 'All AccuraTrial extension tables use the `acc_` prefix. Migrations run at startup via `config/migrations.ts`.\n\n';
-  const tables = [
-    ['acc_audit_log', 'API-level audit trail with actor, action, entity, old/new values, hash chain', '11.10(e)'],
-    ['acc_esignatures', 'E-signature records with SHA-256 record hash, signer name, meaning, auto-invalidation', '11.50, 11.70'],
-    ['acc_data_locks', 'Casebook and form-level freeze/lock status controlling immutability', '11.10(c)'],
-    ['acc_queries', 'Clinical data query lifecycle: creation, response, resolution, escalation', e6r3('essentialRecords')],
-    ['acc_workflow_tasks', 'Persisted work items for SDV, DDE, signature, query and fired study tasks', e6r3('essentialRecords')],
-    ['acc_study_tasks', 'Study task definitions: trigger/timer config, audience, due days', e6r3('essentialRecords')],
-    ['acc_study_task_schedule', 'Queued firings for time and delayed question triggers', e6r3('essentialRecords')],
-    ['acc_task_status', 'Completion/dismissal receipts for the synthesized task board', e6r3('essentialRecords')],
-    ['acc_password_history', 'Password reuse prevention - stores hashed previous passwords', '11.300'],
-    ['acc_validation_rules', 'Field-level edit check rules for eCRF data entry', '11.10(f)'],
-    ['user_account_extended', 'bcrypt password hashes, upgrade tracking', '11.300'],
-  ];
-  c += markdownTable(['Table', 'Purpose', 'Regulatory Ref'], tables);
+  const tables=collectMigrations(workspaceRoot);
+  c += 'The following declarations were found in the selected API migration source. Qualify the installed schema using the applied migration ledger and a database readback.\n\n';
+  if (tables.length) c += markdownTable(['Source table','Classification','Migration file'],tables.map(t=>[t.table,t.classification,t.sourceFile]));
+  else c += 'No table declarations were available from the selected source checkout.\n';
   c += '\nAuto-camelization: `config/database.ts` converts snake_case columns to camelCase JS properties automatically.\n\n';
   c += hr();
 
@@ -116,7 +107,8 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
       ['Error Handler', 'errorHandler.middleware.ts', 'Global error handler; strips PHI from responses'],
     ],
   );
-  c += '\n47 route files, 24 controllers covering auth, studies, subjects, forms, queries, signatures, locks, audit, export, workflows, backup.\n\n';
+  const routes=collectRoutes(workspaceRoot);
+  c += `\nThe selected checkout exposed ${routes.length} parseable route declarations across ${new Set(routes.map(r=>r.file)).size} source files. Verify enabled handlers and task routing on the release target.\n\n`;
   c += hr();
 
   // Audit Trail

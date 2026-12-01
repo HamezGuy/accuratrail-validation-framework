@@ -1,3 +1,4 @@
+import { caseState, qualificationCensus } from './helpers/qualification-state';
 /**
  * Generator 20: Detailed Test Execution Records
  * Reads ALL evidence JSON files and produces a comprehensive test execution record
@@ -25,9 +26,6 @@ import {
   executorText,
   loadEvidence as loadCategoryResults,
   redactEvidenceSecrets,
-  registryCounts,
-  registryCountsText,
-  type RegistryCounts,
   type EvidenceResult as EvidenceRecord,
   type EvidenceCategory,
 } from '../runners/evidence-capture';
@@ -69,7 +67,8 @@ function safeJsonExcerpt(body: unknown, maxLength: number = 500): string {
 }
 
 function deriveStatus(record: EvidenceRecord): PassFail {
-  return record.passed ? 'Pass' : 'Fail';
+  const state=caseState(record);
+  return state==='passed' ? 'Pass' : state==='pending' ? 'Not Tested' : 'Fail';
 }
 
 function deriveProcedureSteps(record: EvidenceRecord): string[] {
@@ -202,7 +201,6 @@ interface CategoryStats {
   total: number;
   pass: number;
   fail: number;
-  registry: RegistryCounts;
 }
 
 // When the cases ran, from the records' own timestamps; the execution reports use it too.
@@ -215,18 +213,16 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   for (const cat of ALL_CATEGORIES) {
     const records = loadCategoryResults(outputDir, cat);
     categoryRecords.set(cat, records);
-    const pass = records.filter(r => r.passed).length;
+    const pass = records.filter(r => caseState(r)==='passed').length;
     allStats.push({
       category: cat,
       label: categoryLabel(cat),
       total: records.length,
       pass,
-      fail: records.length - pass,
-      registry: registryCounts(records),
+      fail: records.filter(r=>caseState(r)==='failed').length,
     });
   }
   const allRecords = [...categoryRecords.values()].flat();
-  const allRegistry = registryCounts(allRecords);
   const period = executionPeriod(allRecords);
 
   const tocEntries = [
@@ -310,39 +306,16 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += section(2, 'Evidence Summary');
   content += 'The following table summarizes evidence collected across all test categories:\n\n';
 
-  const summaryRows: string[][] = [];
-  let grandTotal = 0;
-  let grandPass = 0;
-  let grandFail = 0;
-
-  for (const stat of allStats) {
-    if (stat.total === 0) {
-      summaryRows.push([stat.label, '0', 'N/A', 'N/A', 'No evidence collected', 'N/A']);
-    } else {
-      const rate = ((stat.pass / stat.total) * 100).toFixed(1) + '%';
-      summaryRows.push([
-        stat.label,
-        String(stat.total),
-        String(stat.pass),
-        String(stat.fail),
-        rate,
-        registryCountsText(stat.registry),
-      ]);
-    }
-    grandTotal += stat.total;
-    grandPass += stat.pass;
-    grandFail += stat.fail;
-  }
-
-  const grandRate = grandTotal > 0 ? ((grandPass / grandTotal) * 100).toFixed(1) + '%' : 'N/A';
-  summaryRows.push(['**TOTAL**', `**${grandTotal}**`, `**${grandPass}**`, `**${grandFail}**`, `**${grandRate}**`, registryCountsText(allRegistry)]);
-
-  content += markdownTable(
-    ['Category', 'Total Rows', 'Passed', 'Failed', 'Pass Rate', 'Registry Cases'],
-    summaryRows,
-  );
-  content += '\nTotal Rows counts every record, setup, session, cleanup and import rows included; Registry Cases counts the '
-    + 'protocol cases (a prefix and three digits, for example OQ-206) apart from those bookkeeping rows.\n\n';
+  const summaryRows = allStats.map(stat=>{
+    const census=qualificationCensus(stat.category,categoryRecords.get(stat.category) ?? []);
+    return [stat.label,String(stat.total),String(stat.pass),String(stat.fail),String(stat.total-stat.pass-stat.fail),
+      census ? `${census.recorded} of ${census.required} required cases recorded` : 'Supplemental records',
+      (census?.restrictions ?? []).join('. ')];
+  });
+  const grandTotal=allRecords.length;
+  const grandPass=allStats.reduce((n,s)=>n+s.pass,0), grandFail=allStats.reduce((n,s)=>n+s.fail,0);
+  content += markdownTable(['Category','Recorded rows','Runner passes','Failures','Pending rows','Protocol census','Restrictions'], summaryRows);
+  content += '\nCounts include observed setup, session and cleanup rows. The protocol census counts required cases independently of rows received.\n\n';
   content += hr();
 
   // --- TA3 PQ cases tied to the O-7 run ---
@@ -355,10 +328,8 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
 
     content += section(2, `${categoryLabel(cat)} — Execution Records`);
 
-    const catPass = records.filter(r => r.passed).length;
-    const catFail = records.length - catPass;
-    content += `**Category Summary:** ${records.length} records, ${catPass} passed and ${catFail} failed; `;
-    content += `${registryCountsText(registryCounts(records))}\n\n`;
+    const counts=allStats.find(s=>s.category===cat)!;
+    content += `**Category Summary:** ${records.length} records, ${counts.pass} runner passes, ${counts.fail} failures, ${counts.total-counts.pass-counts.fail} pending.\n\n`;
 
     const sortedRecords = [...records].sort((a, b) => {
       const aNum = parseInt(a.testCaseId.replace(/\D+/g, ''), 10) || 0;
@@ -370,7 +341,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     const indexRows = sortedRecords.map(r => [
       r.testCaseId,
       (r.testDescription || 'N/A').substring(0, 80).replace(/\|/g, '\\|'),
-      r.passed ? '✅ Pass' : '❌ Fail',
+      deriveStatus(r),
       formatDuration(r.durationMs),
     ]);
     content += markdownTable(
@@ -389,39 +360,21 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += section(2, 'Execution Summary');
 
   content += section(3, 'Overall Results');
-  content += `- **Total Test Cases Executed:** ${grandTotal}\n`;
-  content += `- **Total Passed:** ${grandPass}\n`;
-  content += `- **Total Failed:** ${grandFail}\n`;
-  content += `- **Overall Pass Rate:** ${grandRate}\n`;
-  content += `- **Registry Cases:** ${registryCountsText(allRegistry)}\n`;
-  content += `- **Execution Date:** ${period}\n\n`;
-
-  content += section(3, 'Results by Category');
-  content += markdownTable(
-    ['Category', 'Tests', 'Pass', 'Fail', 'Rate', 'Status'],
-    allStats.map(s => {
-      if (s.total === 0) return [s.label, '0', '—', '—', 'N/A', 'Not Executed'];
-      const rate = ((s.pass / s.total) * 100).toFixed(1) + '%';
-      const status = s.fail === 0 ? '✅ Complete' : '⚠️ Deviations';
-      return [s.label, String(s.total), String(s.pass), String(s.fail), rate, status];
-    }),
-  );
-  content += '\n';
-
+  content += `- **Recorded rows:** ${grandTotal}\n- **Observed runner passes:** ${grandPass}\n- **Observed failures:** ${grandFail}\n- **Pending rows:** ${grandTotal-grandPass-grandFail}\n- **Execution date:** ${period}\n\n`;
   content += section(3, 'Failed Test Cases');
   const failedRecords: Array<{ category: EvidenceCategory; record: EvidenceRecord }> = [];
   for (const cat of ALL_CATEGORIES) {
     const records = categoryRecords.get(cat);
     if (!records) continue;
     for (const r of records) {
-      if (!r.passed) {
+      if (caseState(r)==='failed') {
         failedRecords.push({ category: cat, record: r });
       }
     }
   }
 
   if (failedRecords.length === 0) {
-    content += 'No test failures were recorded. All executed test cases met their acceptance criteria.\n\n';
+    content += 'No failed observation was retained. Missing and pending cases require review.\n\n';
   } else {
     content += `${failedRecords.length} test case(s) did not meet acceptance criteria:\n\n`;
     content += markdownTable(
@@ -452,21 +405,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
 
   // --- Conclusion ---
   content += section(2, 'Conclusion');
-  if (grandTotal === 0) {
-    content += 'No test evidence has been collected. Test execution is pending.\n\n';
-  } else if (grandFail === 0) {
-    content += `All **${grandTotal}** test cases across ${allStats.filter(s => s.total > 0).length} `;
-    content += 'categories were executed successfully. All acceptance criteria were met. ';
-    content += 'The test execution records provide documented evidence supporting the validation conclusion ';
-    content += `that the ${SYSTEM_INFO.fullName} operates as intended per its specifications.\n\n`;
-  } else {
-    content += `Of **${grandTotal}** test cases executed, **${grandFail}** did not meet acceptance criteria. `;
-    content += 'These failures have been documented and must be evaluated through the deviation and CAPA process ';
-    content += 'before a final validation conclusion can be made.\n\n';
-  }
-
-  content += 'This document, together with the referenced JSON evidence files, constitutes the complete ';
-  content += 'test execution record for the validation as required by:\n\n';
+  content += 'QA reviews the required-case census, observed outcomes, missing evidence, deviations and source restrictions. The authorized release owner records the intended-use decision against the sealed package.\n\n';
   content += '- **21 CFR Part 11 §11.10(a):** Documented evidence of system validation\n';
   content += `- **${e6r3('validation')}:** Documentation of computerised system validation\n`;
   content += '- **GAMP 5:** Test execution evidence within the V-model lifecycle\n\n';

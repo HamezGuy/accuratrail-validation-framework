@@ -74,6 +74,7 @@ for (const scenario of ['failed-result', 'throw', 'undefined', 'empty', 'malform
 test('a failed evidence-dependent refresh cannot report a successful command', () => {
   const result = runCli('refresh-failure');
   assert.match(result.output, /Synthetic evidence refresh failure/);
+  assert.match(result.output, /INITIAL_EDITION_REMOVED/);
   assert.equal(result.status, 1, result.output);
 });
 

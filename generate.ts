@@ -713,6 +713,8 @@ async function generateInto(args: CliArgs, outputDir: string, retention: Retenti
     );
     for (const gen of evidenceDependentGens) {
       try {
+        // A failed refresh must never leave the pre-execution edition in the sealed package.
+        fs.rmSync(path.join(outputDir,path.basename(gen.file) + '.md'),{force:true});
         delete require.cache[require.resolve(gen.file)];
         runGenerator(gen);
         console.log(`  [OK] ${gen.name} (refreshed)`);

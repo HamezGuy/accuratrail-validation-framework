@@ -32,12 +32,15 @@ Use a sealed master and a separate local working directory. The commands below p
 
 ```sh
 npm run validation:client -- prepare MASTER selection.json recipient.json
+npm run validation:client -- render MASTER selection.json recipient.md
 npm run validation:client -- verify MASTER selection.json recipient.json
 npm run validation:client -- filing MASTER selection.json recipient.json PROJECT_UUID
 npm run validation:client -- delivery MASTER selection.json recipient.json PROJECT_UUID delivery.json
 npm run validation:client -- change PREVIOUS_MASTER CANDIDATE_MASTER previous-baseline.json candidate-baseline.json
 npm run validation:client -- history OLD_MASTER old-selection.json old-copy.json NEW_MASTER new-selection.json new-copy.json
 ```
+
+The Markdown edition is designed for reading. It has its own byte digest, and can be passed directly to `verify`, `filing`, `delivery` and `history`. File the exact representation that document control authorizes for a recipient.
 
 Keep the internal recipient identity mapping in document control. For a corrected edition, use a new edition UUID and the SHA-256 of the previous edition's exact bytes for `predecessorSha256`. Retain both copies, selections and masters. `prepare` creates a new file exclusively. `verify` checks its exact bytes against that selection and independently rechecked master. The master hash must match its independently retained controlled reference. An engineering sample can illustrate the format with its synthetic qualification label.
 

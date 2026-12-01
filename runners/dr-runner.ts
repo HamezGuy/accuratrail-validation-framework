@@ -22,69 +22,13 @@ async function testBackupEndpoint(baseUrl: string, token: string | null): Promis
       baseUrl,
       headers,
     },
-    (status) => {
-      if (status === 200) {
-        return { passed: true, notes: 'Backup status endpoint exists and responds' };
-      }
-      if (status === 401 || status === 403) {
-        return { passed: true, notes: `Backup status endpoint exists (auth required, HTTP ${status})` };
-      }
-      if (status === 404) {
-        return { passed: false, notes: 'Backup status endpoint not found (404)' };
-      }
-      return { passed: true, notes: `Backup status endpoint responds (HTTP ${status})` };
+    (status, body) => {
+      const ok=Boolean(token) && status===200 && isRecord(body) && body.success===true && isRecord(body.data)
+        && isRecord(body.data.statistics) && isRecord(body.data.scheduler) && isRecord(body.data.config);
+      return {passed:ok,notes:ok ? 'An authenticated backup status read returned statistics, scheduler and configuration. Inspect jobs and a restored original independently.'
+        : 'No authenticated backup status payload observed (HTTP '+status+').'};
     },
   );
-}
-
-function verifyEncryptionEvidence(outputDir: string, apiRoot: string): EvidenceResult {
-  const iqEvidencePath = path.join(outputDir, 'evidence', 'iq', 'IQ-027.json');
-  const timestamp = new Date().toISOString();
-
-  try {
-    if (fs.existsSync(iqEvidencePath)) {
-      const raw = fs.readFileSync(iqEvidencePath, 'utf-8');
-      const evidence: unknown = JSON.parse(raw);
-      if (isRecord(evidence) && evidence.passed === true) {
-        return {
-          testCaseId: 'DR-002',
-          timestamp,
-          endpoint: iqEvidencePath,
-          method: 'FILE_CHECK',
-          responseStatus: 200,
-          responseBody: evidence,
-          passed: true,
-          notes: 'IQ-027 encryption evidence exists and passed',
-        };
-      }
-      return {
-        testCaseId: 'DR-002',
-        timestamp,
-        endpoint: iqEvidencePath,
-        method: 'FILE_CHECK',
-        responseStatus: 200,
-        responseBody: evidence,
-        passed: false,
-        notes: 'IQ-027 encryption evidence exists but did not pass',
-      };
-    }
-  } catch { /* fall through */ }
-
-  const backupServicePath = path.join(apiRoot, 'src', 'services', 'backup', 'encryption.service.ts');
-  const encryptionExists = fs.existsSync(backupServicePath);
-
-  return {
-    testCaseId: 'DR-002',
-    timestamp,
-    endpoint: backupServicePath,
-    method: 'FILE_CHECK',
-    responseStatus: encryptionExists ? 200 : 404,
-    responseBody: { fileExists: encryptionExists, path: backupServicePath },
-    passed: encryptionExists,
-    notes: encryptionExists
-      ? 'encryption.service.ts exists — AES-256 encryption configured'
-      : 'encryption.service.ts not found — encryption configuration needs verification',
-  };
 }
 
 function verifyRetentionPolicy(apiRoot: string): EvidenceResult {
@@ -160,28 +104,28 @@ export async function run(outputDir: string, baseUrl: string, workspaceRoot?: st
 
   result = await testBackupEndpoint(baseUrl, token);
   result.regulatoryRef = '§11.10(c), §164.308(a)(7)';
-  result.testDescription = 'Backup service endpoint is operational';
-  result.acceptanceCriteria = 'HTTP response (any status except 404)';
+  result.testDescription = 'Read backup service status as an authenticated operator';
+  result.acceptanceCriteria = 'HTTP 200 success with statistics, scheduler and configuration objects';
   results.push(result);
   console.log(`  DR-001 (Backup Endpoint): ${result.passed ? 'PASS' : 'FAIL'}`);
 
-  result = verifyEncryptionEvidence(outputDir, apiRoot);
+  result = manualResult('DR-002','Provide the deployed encryption configuration, encrypted backup original and a witnessed decrypt-and-restore readback.');
   result.regulatoryRef = '§164.312(a)(2)(iv)';
-  result.testDescription = 'AES-256 encryption configured for backups';
-  result.acceptanceCriteria = 'encryption.service.ts exists with AES-256 reference';
+  result.testDescription = 'Inspect backup encryption and perform a witnessed decrypt-and-restore';
+  result.acceptanceCriteria = 'Retain the deployed configuration, encrypted backup original and witnessed readback';
   results.push(result);
-  console.log(`  DR-002 (Encryption Config): ${result.passed ? 'PASS' : 'FAIL'}`);
+  console.log(`  DR-002 (Encryption Config): MANUAL`);
 
   result = verifyRetentionPolicy(apiRoot);
   result.regulatoryRef = '§11.10(c)';
-  result.testDescription = 'Data retention policy configured';
+  result.testDescription = 'Inspect retention settings in the source checkout';
   result.acceptanceCriteria = 'retention-manager.service.ts exists with retention/policy configuration';
   results.push(result);
   console.log(`  DR-003 (Retention Policy): ${result.passed ? 'PASS' : 'FAIL'}`);
 
   result = verifyBackupScheduler(apiRoot);
   result.regulatoryRef = '§11.10(c)';
-  result.testDescription = 'Automated backup schedule active';
+  result.testDescription = 'Inspect backup scheduling in the source checkout';
   result.acceptanceCriteria = 'backup-scheduler.service.ts exists with schedule/cron configuration';
   results.push(result);
   console.log(`  DR-004 (Backup Scheduler): ${result.passed ? 'PASS' : 'FAIL'}`);
@@ -195,7 +139,7 @@ export async function run(outputDir: string, baseUrl: string, workspaceRoot?: st
 
   const passed = results.filter((r) => r.passed).length;
   const manualCount = results.filter((r) => r.method === 'MANUAL').length;
-  const failed = results.length - passed;
+  const failed = results.length - passed - manualCount;
   console.log(`\n  DR Summary: ${passed} passed / ${failed} failed (${manualCount} manual) out of ${results.length} total`);
 
   const evidencePath = saveEvidence(outputDir, 'dr', results);

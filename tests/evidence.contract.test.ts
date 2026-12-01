@@ -62,6 +62,29 @@ test('all evidence readers use the saved pass/fail records without losing metada
   generateExecutionRecords(directory, directory);
 });
 
+test('denied or failed backup and login observations cannot pass recovery or authenticated latency checks',async t=>{
+  const {run:recover}=await import('../runners/dr-runner');
+  const {run:performance}=await import('../runners/performance-runner');
+  const dir=workspace(t);
+  const initial=globalThis.fetch;
+  const user=process.env.OQ_USERNAME,password=process.env.OQ_PASSWORD;
+  t.after(()=>{
+    globalThis.fetch=initial;
+    if (user===undefined) delete process.env.OQ_USERNAME; else process.env.OQ_USERNAME=user;
+    if (password===undefined) delete process.env.OQ_PASSWORD; else process.env.OQ_PASSWORD=password;
+  });
+  process.env.OQ_USERNAME='fixture-operator'; process.env.OQ_PASSWORD='fixture-only';
+  for (const status of [401,403,500]) {
+    globalThis.fetch=async()=>Response.json({success:false},{status});
+    const rows=await recover(workspace(t),'https://fixture.invalid',dir);
+    assert.equal(rows.find(r=>r.testCaseId==='DR-001')?.passed,false);
+    assert.equal(rows.find(r=>r.testCaseId==='DR-002')?.method,'MANUAL');
+  }
+  globalThis.fetch=async()=>Response.json({success:false},{status:401});
+  const latency=await performance(dir,'http://127.0.0.1:9');
+  assert.equal(latency.find(r=>r.testCaseId==='PERF-002')?.passed,false);
+});
+
 test('registry cases are counted apart from bookkeeping rows, and the category totals keep every row (IR-416)', t => {
   const directory = workspace(t);
   const rows = [
@@ -83,13 +106,12 @@ test('registry cases are counted apart from bookkeeping rows, and the category t
     /\| Registry Cases \| 1 of 2 registry cases passed; 3 bookkeeping rows \(setup, sessions, cleanup, import steps\), 1 not passed \|/);
   generateValidationSummary(directory, directory);
   const vsr = fs.readFileSync(path.join(directory, '12-validation-summary.md'), 'utf8');
-  assert.match(vsr, /\| Operational Qualification \(OQ\) \| 2 \| 1 \| 1 \| 50\.0% \| 3 \(1 not passed\) \|/);
-  assert.match(vsr, /\| Performance Qualification \(PQ\) \| 1 \| 1 \| 0 \| 100\.0% \| 1 \(0 not passed\) \|/);
-  assert.match(vsr, /\*\*Overall:\*\* 3 registry cases executed, 2 passed, 1 failed \(66\.7% pass rate\); 4 bookkeeping rows \(setup, sessions, cleanup\) are counted apart, 1 of them not passed/);
+  assert.match(vsr, /\| OQ \| 244 \| 2 \| 1 \| 1 \| 242 \| 3 \|/);
+  assert.match(vsr, /\| PQ \| 41 \| 1 \| 1 \| 0 \| 40 \| 1 \|/);
+  assert.match(vsr, /3 of 321 required IQ\/OQ\/PQ cases recorded, 2 runner passes/);
   generateExecutionRecords(directory, directory);
   const records = fs.readFileSync(path.join(directory, '20-test-execution-records.md'), 'utf8');
-  assert.match(records, /\| Operational Qualification \(OQ\) \| 5 \| 3 \| 2 \| 60\.0% \| 1 of 2 registry cases passed; 3 bookkeeping rows/);
-  assert.match(records, /- \*\*Registry Cases:\*\* 2 of 3 registry cases passed; 4 bookkeeping rows \(setup, sessions, cleanup, import steps\), 1 not passed\n/);
+  assert.match(records, /\| Operational Qualification \(OQ\) \| 5 \| 3 \| 2 \| 0 \| 2 of 244 required cases recorded/);
   assert.match(records, /- \*\*Test Execution Date:\*\* 2026-09-21T00:00:00\.000Z \(UTC, from the record timestamps\)\n/);
 });
 
@@ -238,7 +260,7 @@ test('the regulatory map reports evidence-derived verification and never conclud
   generateRegulatoryMap(directory, directory);
   const map = fs.readFileSync(path.join(directory, '18-regulatory-requirements-map.md'), 'utf8');
   const block = (id: string) => { const start = map.indexOf(`## ${id} —`); assert.ok(start >= 0, id); return map.slice(start, map.indexOf('\n---', start)); };
-  assert.match(block('§11.70'), /\*\*Verification in this record:\*\* PASS — every mapped case passed/);
+  assert.match(block('§11.70'), /\*\*Verification in this record:\*\* Incomplete .*Release identity missing/);
   assert.match(block('§11.70'), /\*\*Mapped cases:\*\* PQ-029, PQ-039, OQ-042/);
   assert.match(block('§11.10(a)'), /\*\*Verification in this record:\*\* Pending — no executed case verifies this section/);
   assert.match(block('§11.30'), /Not verified by this record — no executed runner case is mapped/);
@@ -258,7 +280,7 @@ test('validation summary sections cite only cases that verify them and never con
   summary(directory, directory);
   const vsr = fs.readFileSync(path.join(directory, '12-validation-summary.md'), 'utf8');
   const row = (key: string, title: string) => { const line = vsr.split('\n').find(l => l.includes(key) && l.includes(title)); assert.ok(line, key); return line!; };
-  assert.match(row('11.50', 'Signature manifestations'), /PASS — every mapped case passed/);
+  assert.match(row('11.50', 'Signature manifestations'), /Incomplete .*Release identity missing/);
   assert.match(row('11.70', 'Signature/record linking'), /FAIL \(OQ-042\)/);
   assert.match(row('11.10(h)', 'Device checks'), /Manual verification pending \(OQ-007\)/);
   // A passing case that does not test idle logoff cannot make that safeguard pass.
@@ -678,7 +700,7 @@ test('the IQ runner journals each check group, bound to the release, before its 
   // A release that is not the checkout's HEAD: the journaled copies fail the binding as the saved records do.
   setReleaseIdentity(releaseIdentityFromInputs({ api: 'a'.repeat(40), ui: 'b'.repeat(40), core: 'c'.repeat(40) }));
   const results = await runIq(output, `http://127.0.0.1:${(server.address() as AddressInfo).port}`, ws, []);
-  const fileCases = IQ_CASE_IDS.filter(id => !['IQ-001', 'IQ-002', 'IQ-031'].includes(id));
+  const fileCases = IQ_CASE_IDS.filter(id => !['IQ-001', 'IQ-002', 'IQ-031','IQ-036'].includes(id));
   assert.deepEqual(atHealth.map(line => line.record.testCaseId).sort(), [...fileCases].sort());
   const journaled = atHealth.find(line => line.record.testCaseId === 'IQ-003')!.record;
   const saved = results.find(row => row.testCaseId === 'IQ-003')!;

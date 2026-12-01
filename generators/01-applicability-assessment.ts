@@ -59,7 +59,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += `**Full Name:** ${SYSTEM_INFO.fullName}  \n`;
   content += `**Vendor:** ${SYSTEM_INFO.vendor}  \n`;
   content += `**Version:** ${SYSTEM_INFO.version}  \n`;
-  content += `**Build Date:** ${SYSTEM_INFO.buildDate}  \n\n`;
+  content += `**Document generation date:** ${SYSTEM_INFO.buildDate}  \n\n`;
   content += `**Description:** ${SYSTEM_INFO.description}\n\n`;
   content += `**Intended Use:** ${SYSTEM_INFO.intendedUse}\n\n`;
 
@@ -228,7 +228,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += '| 11.10(j) | Documentation accountability | Yes |\n';
   content += '| 11.10(k)(1) | Documentation controls — distribution | Yes |\n';
   content += '| 11.10(k)(2) | Documentation controls — revision | Yes |\n';
-  content += '| 11.30 | Open systems | N/A (closed system) |\n';
+  content += '| 11.30 | Open systems | Supplier QA and sponsor must document the selected system boundary and decide applicability. |\n';
   content += '| 11.50 | Signature manifestations | Yes |\n';
   content += '| 11.70 | Signature/record linking | Yes |\n';
   content += '| 11.100 | General e-signature requirements | Yes |\n';

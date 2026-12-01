@@ -152,9 +152,8 @@ export function generate(outputDir: string, workspaceRoot: string): { warnings: 
   content += 'The following table maps each required SOP category to existing SOPs and identifies gaps:\n\n';
 
   const gapRows: string[][] = [];
-  let coveredCount = 0;
   let gapCount = 0;
-  let partialCount = 0;
+  let candidateCount = 0;
   let notAssessedCount = 0;
 
   for (const category of REQUIRED_CATEGORIES) {
@@ -171,30 +170,15 @@ export function generate(outputDir: string, workspaceRoot: string): { warnings: 
       notAssessedCount++;
     } else if (matches.length === 0) {
       status = 'GAP';
-      gapDescription = `No existing SOP covers ${category.description.toLowerCase()}. A new SOP must be created.`;
+      gapDescription = `No title matched this category. Review the controlled SOP index and record the procedure or an owned gap.`;
       priority = priorityForGap(category.id);
       gapCount++;
     } else {
       const titlesWithNumbers = matches.map((m) => `${m.sopNumber}: ${m.title}`);
-      const allPatternsCovered = category.matchPatterns.every((p) =>
-        matches.some((m) => p.test(`${m.title} ${m.sopNumber}`))
-      );
-      const hasDedicatedSop = matches.some((m) => {
-        const text = `${m.title} ${m.sopNumber}`;
-        const matchCount = category.matchPatterns.filter((p) => p.test(text)).length;
-        return matchCount >= Math.ceil(category.matchPatterns.length / 2);
-      });
-      if (allPatternsCovered || hasDedicatedSop) {
-        status = 'Covered';
-        gapDescription = 'Fully addressed by existing SOP(s).';
-        priority = '—';
-        coveredCount++;
-      } else {
-        status = 'Partial';
-        gapDescription = `Existing SOP(s) partially address this category. Review ${titlesWithNumbers.join('; ')} for completeness and update if needed.`;
-        priority = 'Medium';
-        partialCount++;
-      }
+      status = 'Review required';
+      gapDescription = `Title match only. Read ${titlesWithNumbers.join(', ')} and verify approval, effective scope, implementation and periodic review.`;
+      priority = priorityForGap(category.id);
+      candidateCount++;
     }
 
     const matchedSops = matches.length > 0
@@ -203,7 +187,7 @@ export function generate(outputDir: string, workspaceRoot: string): { warnings: 
 
     gapRows.push([
       `${category.id}. ${category.name}`,
-      status === 'GAP' ? '**GAP**' : status === 'Partial' ? '**Partial**' : status === 'Not assessed' ? '**Not assessed**' : 'Covered',
+      status === 'Review required' ? status : '**' + status + '**',
       matchedSops,
       gapDescription,
       priority,
@@ -221,9 +205,8 @@ export function generate(outputDir: string, workspaceRoot: string): { warnings: 
     ['Metric', 'Count'],
     [
       ['Required SOP Categories', String(REQUIRED_CATEGORIES.length)],
-      ['Fully Covered', String(coveredCount)],
-      ['Partially Covered', String(partialCount)],
-      ['Gaps (No Coverage)', String(gapCount)],
+      ['Candidate title matches requiring review', String(candidateCount)],
+      ['No matching title', String(gapCount)],
       ...(notRead ? [['Not Assessed', String(notAssessedCount)]] : []),
     ],
   );
@@ -240,7 +223,7 @@ export function generate(outputDir: string, workspaceRoot: string): { warnings: 
   content += 'These SOPs must be created or updated **before production release**:\n\n';
   const criticalGaps = gapRows.filter((r) => r[4] === 'Critical' && r[1].includes('GAP'));
   if (criticalGaps.length === 0) {
-    content += notAssessedLine ?? 'No critical SOP gaps identified.\n\n';
+    content += notAssessedLine ?? 'No unmatched critical category. Review the candidate originals.\n\n';
   } else {
     criticalGaps.forEach((row, i) => {
       content += `${i + 1}. **${row[0]}** — ${row[3]}\n`;
@@ -252,7 +235,7 @@ export function generate(outputDir: string, workspaceRoot: string): { warnings: 
   content += 'These SOPs should be created or updated within **30 days of production release**:\n\n';
   const highGaps = gapRows.filter((r) => r[4] === 'High' && r[1].includes('GAP'));
   if (highGaps.length === 0) {
-    content += notAssessedLine ?? 'No high-priority SOP gaps identified.\n\n';
+    content += notAssessedLine ?? 'No unmatched high-priority category. Review the candidate originals.\n\n';
   } else {
     highGaps.forEach((row, i) => {
       content += `${i + 1}. **${row[0]}** — ${row[3]}\n`;

@@ -1,4 +1,5 @@
 import { EVIDENCE_CATEGORIES, loadEvidence, type EvidenceCategory, type EvidenceResult } from '../../runners/evidence-capture';
+import { caseState } from './qualification-state';
 import {
   PILOT_ACCEPTANCE_CONTRACT, PILOT_CONTROL_SYSTEMS, PILOT_IMPORT_SWITCH, PILOT_MIN_CRITICAL_INSTANCES, PILOT_OUTCOME_CODES, PILOT_PQ_CASES,
   type PilotPqCase,
@@ -11,7 +12,8 @@ import {
  * exists in the evidence, so generators leave it unknown. `method === 'MANUAL'` marks
  * a manual verification row, which the evidence contract never lets pass. */
 export type RunnerResult = Pick<EvidenceResult,
-  'testCaseId' | 'passed' | 'notes' | 'timestamp' | 'method' | 'endpoint' | 'testDescription' | 'captureError' | 'outcomeCode' | 'executedBy'>;
+  'testCaseId' | 'passed' | 'notes' | 'timestamp' | 'method' | 'endpoint' | 'testDescription' | 'captureError' | 'outcomeCode' | 'executedBy'>
+  & Partial<EvidenceResult>;
 
 /** Every runner result keyed by test case ID, read from each category's
  * `${category}-results.json` as written by `saveEvidence`. */
@@ -381,7 +383,10 @@ export type MappedCaseState = 'passed' | 'failed' | 'manual-pending' | 'not-exec
 export function mappedCaseState(testCaseId: string, evidence: Map<string, RunnerResult>): MappedCaseState {
   const result = evidence.get(testCaseId);
   if (!result) return 'missing';
-  if (result.passed) return 'passed';
+  if (result.responseStatus !== undefined) {
+    const state=caseState(result as EvidenceResult);
+    if (state==='passed' || state==='failed') return state;
+  } else if (result.passed) return 'passed';
   if (result.method === 'MANUAL') return runnerCaseCheck(testCaseId).manual ? 'manual-pending' : 'not-executed';
   if (result.method === 'CONTRACT') return 'not-executed';
   return 'failed';

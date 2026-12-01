@@ -233,6 +233,6 @@ test('13 with no SOP folder states the SOP inventory not read, lists no SOP and 
   assert.deepEqual(generateSopGapAnalysis(read, read).warnings, []);
   const readContent = fs.readFileSync(path.join(read, '13-sop-gap-analysis.md'), 'utf8');
   assert.match(readContent, /\*\*Total SOPs Found:\*\* 1\n/);
-  assert.match(readContent, /\| 3\. Electronic Signatures \| Covered \| SOP-021 \|/);
+  assert.match(readContent, /\| 3\. Electronic Signatures \| Review required \| SOP-021 \|/);
   assert.doesNotMatch(readContent, new RegExp(`${SOP_INVENTORY_NOT_READ}|Not assessed`));
 });

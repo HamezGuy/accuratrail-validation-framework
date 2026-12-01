@@ -107,38 +107,8 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     'Closure Date',
   ];
 
-  const exampleRows: string[][] = [
-    [
-      '[EXAMPLE] CAPA-2026-001',
-      'DEV-2026-002',
-      'E-signature re-authentication accepted expired session token due to timezone mismatch',
-      'Token expiry comparison used local server time instead of UTC. The auth middleware did not normalize timestamps before comparison.',
-      '1. Fixed timezone handling in token validation middleware. 2. Added UTC normalization to all timestamp comparisons in auth flow. 3. Re-ran OQ-012 — now passes.',
-      '1. Added unit tests for token expiry edge cases (DST transitions, UTC offset boundaries). 2. Updated coding standards to require UTC for all date/time comparisons. 3. Added linting rule to flag Date() without explicit timezone.',
-      '2026-XX-XX',
-      'Lead Developer',
-      'Closed',
-      'OQ-012 re-executed and passed. Unit tests added and passing. Code review confirmed all timestamp comparisons use UTC.',
-      '2026-XX-XX',
-    ],
-    [
-      '[EXAMPLE] CAPA-2026-002',
-      'DEV-2026-001',
-      'Database migration script failed to create acc_audit_log index due to missing IF NOT EXISTS clause',
-      'Migration scripts were not written idempotently. The migration runner does not check for existing objects before creating them.',
-      '1. Added IF NOT EXISTS to all index creation statements. 2. Re-ran migration successfully.',
-      '1. Updated migration template to include IF NOT EXISTS by default. 2. Added migration linting step to CI pipeline that checks for idempotency patterns. 3. Updated SOP-005 (Change Control) with migration writing guidelines.',
-      '2026-XX-XX',
-      'Lead Developer',
-      'Closed',
-      'Migration re-executed idempotently on clean and existing databases. CI lint rule verified.',
-      '2026-XX-XX',
-    ],
-  ];
-
-  content += markdownTable(headers, exampleRows);
-  content += '\n';
-  content += '> **Note:** Remove the [EXAMPLE] rows above and replace with actual CAPA records as they are created.\n\n';
+  content += 'No controlled CAPA records were supplied for this edition. Reconcile the signed register before release.\n\n';
+  content += markdownTable(headers, []);
   content += hr();
 
   // Section 4: CAPA Effectiveness Review
@@ -150,8 +120,6 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += markdownTable(
     ['CAPA ID', 'Closure Date', 'Effectiveness Review Due', 'Review Completed', 'Effective?', 'Reviewer'],
     [
-      ['[EXAMPLE] CAPA-2026-001', '2026-XX-XX', '90 days post-closure or next validation cycle', '[ ]', '[ ] Yes / [ ] No', ''],
-      ['[EXAMPLE] CAPA-2026-002', '2026-XX-XX', '90 days post-closure or next validation cycle', '[ ]', '[ ] Yes / [ ] No', ''],
     ],
   );
   content += '\n';

@@ -599,7 +599,7 @@ function buildHIPAASections(): RegulatorySection[] {
         'that damages systems that contain electronic protected health information.',
       controls: [
         { control: 'Automated backup service', file: 'backup/backup.service.ts', description: 'Scheduled encrypted backups with verified integrity checks before and after storage' },
-        { control: 'Disaster recovery procedures', file: 'backup/backup.service.ts', description: 'Documented restore procedures with tested recovery time objectives (RTO < 4 hours)' },
+        { control: 'Disaster recovery procedures', file: 'backup/backup.service.ts', description: 'Restore procedures require a witnessed drill with actual RTO and RPO against the agreed objectives.' },
         { control: 'Cloud storage redundancy', file: 'backup/cloud-storage.service.ts', description: 'Geographically distributed backup storage ensuring data survival in regional disasters' },
         { control: 'Retention policy enforcement', file: 'backup/retention-manager.service.ts', description: 'Automated retention with minimum 15-year retention for clinical ePHI data' },
         { control: 'Recovery testing schedule', file: 'validation-framework/', description: 'Quarterly disaster recovery testing with documented results and remediation actions' },
@@ -1233,9 +1233,8 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     ['IQ-xxx', 'Installation Qualification', 'VAL-007: IQ Protocol', '20-test-execution-records.md'],
     ['OQ-xxx', 'Operational Qualification', 'VAL-008: OQ Protocol', '20-test-execution-records.md'],
     ['PQ-xxx', 'Performance Qualification', 'VAL-009: PQ Protocol', '20-test-execution-records.md'],
-    ['SEC-xxx', 'Security Testing', 'VAL-008: OQ Protocol (Security Appendix)', '20-test-execution-records.md'],
     ['DR-xxx', 'Disaster Recovery Testing', 'VAL-008: OQ Protocol (DR Appendix)', '20-test-execution-records.md'],
-    ['ADM-xxx', 'Administrative Controls', 'VAL-008: OQ Protocol (Admin Appendix)', '20-test-execution-records.md'],
+    ['Controlled procedural record required', 'Administrative Controls', 'VAL-008: OQ Protocol (Admin Appendix)', '20-test-execution-records.md'],
   ]);
   c += '\n';
   c += '**Test Execution Schedule:**\n\n';
@@ -1329,13 +1328,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   c += hr();
 
   c += section(1, 'Document Approval');
-  c += '\nThis Regulatory Requirements Traceability Map has been reviewed and approved by the ';
-  c += 'following authorized personnel. Approval indicates:\n\n';
-  c += '- The regulatory requirements have been accurately quoted from source regulations\n';
-  c += '- The implementation controls have been verified to exist in the system codebase\n';
-  c += '- The test case references correspond to actual test protocols and execution records\n';
-  c += '- The compliance status determinations are accurate as of the document date\n';
-  c += '- The gap analysis is complete and remediation plans are appropriate\n\n';
+  c += '\nIndependent QA reviews the regulatory citations, implementation evidence, requirement mappings and open risks. Retain the signed review for this edition in document control.\n\n';
   c += approvalBlock([
     'Regulatory Affairs Lead',
     'Quality Assurance Manager',
@@ -1433,7 +1426,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   c += '\n';
   c += section(2, 'Operational Qualification (OQ) Test Cases');
   c += '\n';
-  c += markdownTable(['Executed cases', 'Regulatory Section', 'What they verify'],
+  c += markdownTable(['Mapped cases', 'Regulatory Section', 'Subject of the check'],
     allSections.flatMap((s) => {
       const mapping = complianceMappingFor(s.id);
       return mapping?.testCaseIds.length ? [[mapping.testCaseIds.join(', '), s.id, mapping.evidenceRef]] : [];
@@ -1443,48 +1436,33 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   c += '\n';
   c += markdownTable(['Test Case Range', 'Regulatory Section(s)', 'Verification Scope'], [
     ['SEC-001 through SEC-010', '§11.10(d), §164.312(a)(1)', 'Access control security testing; boundary testing; unauthorized access prevention'],
-    ['SEC-011 through SEC-015', '§11.10(g)', 'Authority bypass testing; privilege escalation prevention'],
-    ['SEC-016 through SEC-020', '§11.10(h)', 'Not emitted by any current runner. Device checks: OQ-007 is a manual fingerprint-recording case and SEC-008 checks CORS; no fingerprint-verification or device-binding test exists (fingerprint-mismatch rejection, URS-010, is unresolved)'],
-    ['SEC-021 through SEC-025', '§11.30', 'Open system security; TLS verification; encryption strength testing'],
-    ['SEC-026, SEC-027', '§11.300(a)', 'Uniqueness enforcement testing; duplicate prevention verification'],
-    ['SEC-028, SEC-029', '§11.300(b)', 'Password aging tests; expiration enforcement; history validation'],
-    ['SEC-030, SEC-031', '§11.300(c)', 'Not emitted by any current runner. Session revocation evidence: OQ-021 (role change) and OQ-022 (disable) refuse issued tokens; OQ-058 only requires the revoke-sessions endpoint to answer'],
-    ['SEC-032 through SEC-035', '§11.300(d)', 'Transaction safeguard testing; brute-force prevention; alerting'],
-    ['SEC-036, SEC-037', '§11.300(e)', 'Not emitted by any current runner. Token integrity is exercised by SEC-004 and OQ-095; no device-authentication or session-binding test exists'],
-    ['SEC-038 through SEC-042', '§164.308(a)(1)', 'Security management process testing; violation detection and containment'],
-    ['SEC-043 through SEC-046', '§164.308(a)(6)', 'Incident procedure testing; detection, logging, notification workflows'],
-    ['SEC-047, SEC-048', '§164.312(a)(2)(i)', 'Unique identification testing; ID assignment and tracking'],
-    ['SEC-049 through SEC-053', '§164.312(a)(2)(iv)', 'Encryption testing; AES-256 at rest; TLS in transit; key management'],
-    ['SEC-054 through SEC-058', '§164.312(e)(1)', 'Transmission security testing; HSTS; secure cookies; CORS enforcement'],
-    ['SEC-059 through SEC-062', '§164.404', 'Breach notification testing; detection, assessment, notification workflow'],
   ]);
   c += '\n';
   c += section(2, 'Performance Qualification (PQ) Test Cases');
   c += '\n';
   c += markdownTable(['Test Case Range', 'Regulatory Section(s)', 'Verification Scope'], [
-    ['PQ-001 through PQ-006', '§11.10(e)', 'Production audit trail performance; concurrent access; data volume testing'],
-    ['PQ-007, PQ-008', '§11.10(a)', 'Production validation rules performance; large-form data entry scenarios'],
-    ['PQ-009, PQ-010', '§11.10(c)', 'Backup performance under production load; recovery time measurement'],
+    ['PQ-001 through PQ-006', 'Review against intended use', 'Create, find and update a study; configure a visit and form, then enroll the fixture subject'],
+    ['PQ-007, PQ-008', 'Review against intended use', 'Read back the enrolled subject and reject duplicate enrollment'],
+    ['PQM-021, PQM-022', '§11.10(c)', 'Witnessed backup and restore drill, including measured recovery time and data loss; controlled execution required'],
   ]);
   c += '\n';
   c += section(2, 'Disaster Recovery (DR) Test Cases');
   c += '\n';
   c += markdownTable(['Test Case Range', 'Regulatory Section(s)', 'Verification Scope'], [
-    ['DR-001 through DR-005', '§11.10(c)', 'Data recovery testing; backup restore verification; data integrity post-restore'],
-    ['DR-006 through DR-010', '§164.308(a)(7)', 'Full disaster recovery scenario; RTO/RPO measurement; failover testing'],
+    ['DR-001 through DR-005', '§11.10(c), §164.308(a)(7)', 'Backup status and source observations. Witnessed restoration and measured RTO/RPO require independent operational records.'],
   ]);
   c += '\n';
-  c += section(2, 'Administrative (ADM) Test Cases');
+  c += section(2, 'Administrative controls requiring independent records');
   c += '\n';
   c += markdownTable(['Test Case Range', 'Regulatory Section(s)', 'Verification Scope'], [
-    ['ADM-001 through ADM-005', '§11.10(i)', 'Training system verification; module completion; certificate generation'],
-    ['ADM-006 through ADM-010', '§11.10(j)', 'SOP documentation verification; policy acknowledgment; accountability records'],
-    ['ADM-011 through ADM-013', '§11.10(k)(1)', 'Documentation distribution control; access restriction verification'],
-    ['ADM-014 through ADM-016', '§11.10(k)(2)', 'Change control verification; revision history; audit trail of changes'],
-    ['ADM-017 through ADM-019', '§11.100(b)', 'Identity verification process; provisioning workflow; approval records'],
-    ['ADM-020, ADM-021', '§11.100(c)', 'FDA certification process; letter generation; tracking record maintenance'],
-    ['ADM-022 through ADM-025', '§164.308(a)(5)', 'Security awareness training; completion tracking; knowledge verification'],
-    ['ADM-026 through ADM-028', '§164.308(b)(1)', 'Business associate management; BAA execution; security assessment'],
+    ['Controlled procedural record required', '§11.10(i)', 'Training system verification; module completion; certificate generation'],
+    ['Controlled procedural record required', '§11.10(j)', 'SOP documentation verification; policy acknowledgment; accountability records'],
+    ['Controlled procedural record required', '§11.10(k)(1)', 'Documentation distribution control; access restriction verification'],
+    ['Controlled procedural record required', '§11.10(k)(2)', 'Change control verification; revision history; audit trail of changes'],
+    ['Controlled procedural record required', '§11.100(b)', 'Identity verification process; provisioning workflow; approval records'],
+    ['Controlled procedural record required', '§11.100(c)', 'FDA certification process; letter generation; tracking record maintenance'],
+    ['Controlled procedural record required', '§164.308(a)(5)', 'Security awareness training; completion tracking; knowledge verification'],
+    ['Controlled procedural record required', '§164.308(b)(1)', 'Business associate management; BAA execution; security assessment'],
   ]);
   c += '\n';
   c += hr();
@@ -1534,7 +1512,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   c += '\n';
   c += markdownTable(['Control', 'Implementation', 'Regulations Addressed'], [
     ['Backup restoration', 'Automated encrypted backup with verified restore', '§11.10(c), §164.308(a)(7)'],
-    ['Disaster recovery', 'DR procedures with RTO < 4 hours', '§164.308(a)(7)'],
+    ['Disaster recovery', 'Approved RTO and RPO with a witnessed restoration record and actual measured results', '§164.308(a)(7)'],
     ['Data retention', 'Minimum 15-year retention with integrity verification', '§11.10(c), §11.10(e)'],
     ['Communication', 'Stakeholder notification procedures post-incident', '§164.308(a)(6), §164.404'],
   ]);

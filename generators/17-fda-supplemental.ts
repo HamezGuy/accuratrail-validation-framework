@@ -57,12 +57,7 @@ function generateESignatureCertification(): string {
   c += 'Dear Sir or Madam,\n\n';
   c += `Pursuant to Section 11.100 of Title 21 of the Code of Federal Regulations, this is to certify that **${SYSTEM_INFO.vendor}** intends that all electronic signatures executed by our employees, agents, or representatives, located anywhere in the world, are the **legally binding equivalent of traditional handwritten signatures**.\n\n`;
   c += `This certification applies to electronic signatures used within the **${SYSTEM_INFO.fullName}** (version ${SYSTEM_INFO.version}), an Electronic Data Capture system used in FDA-regulated clinical trials.\n\n`;
-  c += 'The electronic signature system employs the following controls to ensure the integrity and non-repudiation of each signature:\n\n';
-  c += '1. Each electronic signature is **unique to one individual** and is not reused by, or reassigned to, anyone else.\n';
-  c += '2. The identity of each individual is **verified** before the organization establishes, assigns, certifies, or otherwise sanctions the individual\'s electronic signature.\n';
-  c += '3. Each signing event requires **two-component authentication**: verification of the signer\'s identity via username and re-entry of password.\n';
-  c += '4. Each electronic signature includes the **printed name** of the signer, the **date and time** of signing (UTC), and the **meaning** (purpose) of the signature.\n';
-  c += '5. Each electronic signature is **cryptographically linked** to the specific electronic record it signs, using SHA-256 hashing, such that the signature cannot be excised, copied, or transferred to falsify another record.\n\n';
+  c += 'Before an authorized officer uses this draft, verify identity proofing, signing credentials, manifestation and signature-to-record linkage against the selected installation and the procedures for the people covered by this certification.\n\n';
   c += 'Sincerely,\n\n';
   c += '___________________________\n';
   c += '**[Authorized Signatory Name]**\n';
@@ -98,8 +93,8 @@ function generateDataFlowDiagram(): string {
 
   c += section(2, 'Purpose');
   c += 'This document identifies the software and hardware components used in the AccuraTrial EDC system ';
-  c += 'and describes the flow of clinical data through the system, as required by FDA guidance ';
-  c += '"Computerized Systems Used in Clinical Trials" (April 1999), Section III, General Principle 2.\n\n';
+  c += 'and describes the clinical data flows to reconcile with the selected installation.';
+  c += '\n\n';
   c += hr();
 
   c += section(2, 'System Components');
@@ -228,18 +223,13 @@ function generateAuthorizedUserListTemplate(): string {
   });
 
   c += section(2, 'Purpose');
-  c += 'This document maintains a cumulative record of all authorized personnel, their titles, and ';
-  c += 'access privileges, as required by FDA guidance "Computerized Systems Used in Clinical Trials" ';
-  c += '(April 1999), Section VII (Logical Security).\n\n';
-  c += '> "There should be a cumulative record that indicates, for any point in time, the names of ';
-  c += 'authorized personnel, their titles, and a description of their access privileges. The record ';
-  c += 'should be in the study documentation accessible at the site." — FDA Guidance\n\n';
+  c += 'This worksheet supports reconciliation of authorized personnel, effective permissions, scope, and grant and revocation dates. Obtain the historical roster and applicable approvals from the designated access owner.\n\n';
   c += hr();
 
   c += section(2, 'System Roles and Permissions');
   c += '| Role | Description | Permission Level | Data Access |\n';
   c += '|------|-------------|-----------------|-------------|\n';
-  c += '| Administrator | Full system access | All 42 permissions | All studies, all sites |\n';
+  c += '| Administrator | Full system access | Review effective grants for the approved study and role | All studies, all sites |\n';
   c += '| Data Manager | Data quality, locks, exports | High (28 permissions) | Assigned studies |\n';
   c += '| Investigator | E-signatures, data entry/review | Clinical (18 permissions) | Assigned sites |\n';
   c += '| Coordinator (CRC) | Data entry, subject management | Operational (14 permissions) | Assigned sites |\n';

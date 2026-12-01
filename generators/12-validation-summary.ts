@@ -1,3 +1,4 @@
+import { qualificationCensus } from './helpers/qualification-state';
 import * as fs from 'fs';
 import * as path from 'path';
 import { SYSTEM_INFO } from '../config/system-info';
@@ -13,7 +14,7 @@ import {
 import {
   loadRunnerEvidence, mappedCaseState, runnerCaseCheck, tryLoadEvidence, type RunnerResult,
 } from './helpers/evidence-linker';
-import { currentEvidenceMarking, loadEvidence, registryCounts, type RegistryCounts } from '../runners/evidence-capture';
+import { currentEvidenceMarking, loadEvidence } from '../runners/evidence-capture';
 import { complianceRow, E6_R3_MAPPINGS, HIPAA_MAPPINGS, PART11_MAPPINGS, TA3_USE_MAPPINGS } from './helpers/compliance-mapping';
 import { DEVIATION_DETECTION_CONTRACT, TA3_PQ_CASES } from '../config/ta3-pq-cases';
 import { contractBuildRows, currentReleaseIdentity } from '../runners/release-identity';
@@ -36,20 +37,8 @@ function pqtStatus(testCaseId: string, evidenceMap: Map<string, RunnerResult>): 
   }
 }
 
-/** A qualification's registry cases, with its bookkeeping rows (setup, sessions, cleanup) counted apart (IR-416). */
-function formatEvidenceRow(label: string, stats: RegistryCounts): string[] {
-  if (stats.cases + stats.bookkeeping === 0) {
-    return [label, '[To be completed after test execution]', '', '', '', ''];
-  }
-  const passRate = stats.cases > 0 ? ((stats.passed / stats.cases) * 100).toFixed(1) + '%' : 'N/A';
-  return [label, String(stats.cases), String(stats.passed), String(stats.failed), passRate,
-    stats.bookkeeping ? `${stats.bookkeeping} (${stats.bookkeepingNotPassed} not passed)` : '0'];
-}
-
 export function generate(outputDir: string, _workspaceRoot: string): void {
-  const iqStats = registryCounts(loadEvidence(outputDir, 'iq'));
-  const oqStats = registryCounts(loadEvidence(outputDir, 'oq'));
-  const pqStats = registryCounts(loadEvidence(outputDir, 'pq'));
+  const qualifications = (['iq','oq','pq'] as const).map(category => ({category,...qualificationCensus(category,loadEvidence(outputDir,category))!}));
   const benchmarkStats = tryLoadEvidence(outputDir, 'benchmark');
   const p13Stats = tryLoadEvidence(outputDir, 'p13');
   const evidenceMap = loadRunnerEvidence(outputDir);
@@ -90,13 +79,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
 
   // Section 1: Executive Summary
   content += section(2, 'Executive Summary');
-  content += `This Validation Summary Report (VSR) documents the results of the computer system validation `;
-  content += `performed on the **${SYSTEM_INFO.fullName}** (v${SYSTEM_INFO.version}). `;
-  content += `The validation was conducted in accordance with the Validation Plan (VP-${DOC_YEAR}-001) `;
-  content += `to demonstrate that the system meets its intended use requirements and complies with `;
-  content += `applicable regulatory requirements including 21 CFR Part 11 and HIPAA.\n\n`;
-  content += `This report summarizes all validation activities, test results, deviations, and corrective actions. `;
-  content += `It provides the basis for the formal validation conclusion and release decision.\n\n`;
+  content += `This report summarizes the records supplied for ${SYSTEM_INFO.fullName}. Review coverage against the intended use, preapproved plan, target release and controlled dispositions. QA records an independent release decision in the eTMF.\n\n`;
   content += hr();
 
   // Section 2: Validation Objective and Scope
@@ -126,7 +109,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += `**Full Name:** ${SYSTEM_INFO.fullName}  \n`;
   content += `**Vendor:** ${SYSTEM_INFO.vendor}  \n`;
   content += `**Version:** ${SYSTEM_INFO.version}  \n`;
-  content += `**Build Date:** ${SYSTEM_INFO.buildDate}  \n\n`;
+  content += `**Document generation date:** ${SYSTEM_INFO.buildDate}  \n\n`;
   content += `**Description:** ${SYSTEM_INFO.description}\n\n`;
   content += `**Intended Use:** ${SYSTEM_INFO.intendedUse}\n\n`;
 
@@ -163,8 +146,8 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += section(2, 'Validation Activities Performed');
 
   content += section(3, 'Installation Qualification (IQ)');
-  content += 'The Installation Qualification verified that all system components are installed correctly and that the ';
-  content += 'installation environment meets the specified requirements. IQ test cases covered:\n\n';
+  content += 'The Installation Qualification protocol defines the checks for whether the ';
+  content += 'installation meets its planned requirements. Its cases address:\n\n';
   content += '- Infrastructure verification (Docker containers, database connectivity, network configuration)\n';
   content += '- Dependency verification (Node.js version, npm packages, the vendored shared-types archives and their receipts)\n';
   content += '- Database schema verification (all required tables, indexes, constraints exist)\n';
@@ -175,8 +158,8 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += 'Reference: **07-iq-protocol.md**\n\n';
 
   content += section(3, 'Operational Qualification (OQ)');
-  content += 'The Operational Qualification verified that each system function operates correctly within specified ';
-  content += 'parameters. OQ test cases covered:\n\n';
+  content += 'The Operational Qualification protocol covers system functions within specified ';
+  content += 'parameters. Its cases address:\n\n';
   content += '- Authentication and access control (login, logout, session management, RBAC)\n';
   content += '- Audit trail generation and integrity\n';
   content += '- Electronic signature creation, verification, and non-repudiation\n';
@@ -192,8 +175,8 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += 'Reference: **08-oq-protocol.md**\n\n';
 
   content += section(3, 'Performance Qualification (PQ)');
-  content += 'The Performance Qualification verified that the system performs as intended under conditions that ';
-  content += 'approximate real-world use, including end-to-end clinical workflows. PQ test cases covered:\n\n';
+  content += 'The Performance Qualification protocol addresses conditions that ';
+  content += 'approximate clinical workflows. Its cases address:\n\n';
   content += '- Complete study lifecycle workflow (create study → enroll subjects → enter data → query → lock → export)\n';
   content += '- Multi-user concurrent access scenarios\n';
   content += '- Data integrity under load\n';
@@ -207,31 +190,13 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   // Section 5: Validation Results Summary
   content += section(2, 'Validation Results Summary');
 
-  content += markdownTable(
-    ['Qualification', 'Registry Cases', 'Passed', 'Failed', 'Pass Rate', 'Bookkeeping Rows'],
-    [
-      formatEvidenceRow('Installation Qualification (IQ)', iqStats),
-      formatEvidenceRow('Operational Qualification (OQ)', oqStats),
-      formatEvidenceRow('Performance Qualification (PQ)', pqStats),
-    ],
-  );
-  content += '\n';
-
-  const totalTests = iqStats.cases + oqStats.cases + pqStats.cases;
-  const totalPass = iqStats.passed + oqStats.passed + pqStats.passed;
-  const totalFail = iqStats.failed + oqStats.failed + pqStats.failed;
-  const bookkeeping = iqStats.bookkeeping + oqStats.bookkeeping + pqStats.bookkeeping;
-  const bookkeepingNotPassed = iqStats.bookkeepingNotPassed + oqStats.bookkeepingNotPassed + pqStats.bookkeepingNotPassed;
-
-  if (totalTests > 0) {
-    const overallRate = ((totalPass / totalTests) * 100).toFixed(1);
-    content += `**Overall:** ${totalTests} registry cases executed, ${totalPass} passed, ${totalFail} failed (${overallRate}% pass rate)`
-      + `${bookkeeping ? `; ${bookkeeping} bookkeeping rows (setup, sessions, cleanup) are counted apart, ${bookkeepingNotPassed} of them not passed` : ''}\n\n`;
-  } else if (bookkeeping > 0) {
-    content += `**Overall:** no registry case was recorded; ${bookkeeping} bookkeeping rows (setup, sessions, cleanup), ${bookkeepingNotPassed} of them not passed\n\n`;
-  } else {
-    content += '**Overall:** [To be completed after test execution]\n\n';
-  }
+  content += markdownTable(['Qualification','Required cases','Recorded','Runner passes','Failures','Missing or pending','Bookkeeping','Restrictions'],
+    qualifications.map(c => [c.category.toUpperCase(),String(c.required),String(c.recorded),String(c.passed),String(c.failed),
+      String(c.pending),String(c.bookkeeping),c.restrictions.join('. ')]));
+  const required=qualifications.reduce((n,c)=>n+c.required,0);
+  const observed=qualifications.reduce((n,c)=>n+c.recorded,0);
+  const passed=qualifications.reduce((n,c)=>n+c.passed,0);
+  content += `\n**Overall:** ${observed} of ${required} required IQ/OQ/PQ cases recorded, ${passed} runner passes. QA reconciles the full census, open results and restrictions before release.\n\n`;
   content += section(3, currentEvidenceMarking()?.declaredPublicData ? 'Supplemental Benchmark Evidence (Declared Public Data)' : 'Supplemental Synthetic Benchmark Evidence');
   content += benchmarkStats.total === 0
     ? 'No reconstructed benchmark evidence is attached. Benchmark performance remains unmeasured in this package.\n\n'

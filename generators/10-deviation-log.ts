@@ -74,48 +74,8 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     'Approved By',
   ];
 
-  const exampleRows: string[][] = [
-    [
-      '[EXAMPLE] DEV-2026-001',
-      'IQ-005',
-      'Database migration script failed to create acc_audit_log index',
-      'High',
-      'Missing IF NOT EXISTS clause in migration SQL',
-      'Audit trail queries may be slow; no data loss but performance impact on compliance reporting',
-      'Added IF NOT EXISTS to index creation; re-ran migration successfully',
-      '2026-XX-XX',
-      'Closed',
-      'QA Lead',
-    ],
-    [
-      '[EXAMPLE] DEV-2026-002',
-      'OQ-012',
-      'E-signature re-authentication accepted expired session token',
-      'Critical',
-      'Token expiry check compared UTC timestamp against local timezone',
-      'Users could potentially sign records without valid re-authentication, violating 21 CFR 11.10(d)',
-      'Fixed timezone handling in token validation; added regression test OQ-012b',
-      '2026-XX-XX',
-      'Closed',
-      'QA Lead',
-    ],
-    [
-      '[EXAMPLE] DEV-2026-003',
-      'PQ-008',
-      'Export PDF missing page numbers on landscape-format CRF reports',
-      'Low',
-      'PDF library default settings omit page numbers for landscape orientation',
-      'Cosmetic issue only; exported data is complete and accurate',
-      'Configure PDF library to include page numbers in all orientations',
-      '',
-      'Open',
-      '',
-    ],
-  ];
-
-  content += markdownTable(headers, exampleRows);
-  content += '\n';
-  content += '> **Note:** Remove the [EXAMPLE] rows above and replace with actual deviations as they are identified during test execution.\n\n';
+  content += 'No controlled deviations were supplied for this edition. Reconcile the signed register before release.\n\n';
+  content += markdownTable(headers, []);
   content += hr();
 
   // Section 4: Deviation Classification Criteria
