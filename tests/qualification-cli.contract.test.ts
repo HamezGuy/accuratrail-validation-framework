@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { verifyPackage, DEVELOPMENT_RUN_NOTICE, MANIFEST_FILE, SYNTHETIC_ROOT_MARKER } from '../runners/evidence-package';
+import { verifyPackage, QA_RETENTION_ROOT_MARKER, DEVELOPMENT_RUN_NOTICE, MANIFEST_FILE, SYNTHETIC_ROOT_MARKER } from '../runners/evidence-package';
 import { NOT_RUN_OF_RECORD_LINE, SCRATCH_FILING_LINE, SYNTHETIC_FILING_LINE, TMF_FILING_FILE } from '../generators/helpers/tmf-filing';
 import { frameworkCommit, releaseIdentityFromInputs } from '../runners/release-identity';
 import { commitCheckout, temporaryCheckout, temporaryDirectory } from './generated-documents';
@@ -754,4 +754,51 @@ test('only the pre-run reference for the exact selected release reaches a retain
   const master = path.join(home,fs.readdirSync(home)[0]);
   const input = verifyPackage(master).manifest!.inputs.find(i=>i.role==='qualification-plan-reference')!;
   assert.equal(fs.readFileSync(path.join(master,input.path),'utf8'),source(identity.identityHash));
+});
+
+test('controlled purpose requires a scoped independent grant and observed dedicated marker before any fixture runner starts',t=>{
+  const target='https://qualification.invalid',project='2d5dcd99-af80-4590-b134-35aa24fb2e84';
+  const root=temporaryDirectory(t,'controlled-qa-root-'),framework=temporaryCheckout(t,'controlled-clean-framework-');
+  const hash=(bytes:Buffer|string)=>createHash('sha256').update(bytes).digest('hex');
+  fs.writeFileSync(path.join(root,QA_RETENTION_ROOT_MARKER),'Synthetic unit-test QA root.');
+  fs.writeFileSync(path.join(root,'CONTROLLED-QUALIFICATION-TRUST.json'),JSON.stringify({contract:'controlled-qualification-trust/1',projectId:project,
+    tmfOrigin:'https://tmf.fixture.invalid',targetOrigins:[target]}));
+  const files=temporaryDirectory(t,'controlled-source-'),retain=path.join(root,'retained');
+  const write=(file:string,value:unknown)=>{const f=path.join(files,file);fs.writeFileSync(f,JSON.stringify(value));return f;};
+  const version=releaseIdentityFromInputs({api:API,ui:UI,core:CORE,training:'d'.repeat(40)});
+  const planHash=hash('controlled frozen fixture plan'),config=declaration(t);
+  const plan=write('plan.json',{contract:'qualification-plan-reference/1',projectId:project,releaseIdentityHash:version.identityHash,approvedPlanSha256:planHash});
+  const expiresAt=new Date(Date.now()+3600000).toISOString(),beginAt=new Date(Date.now()-3600000).toISOString();
+  const marker=write('marker.json',{contract:'qualification-environment/1',origin:target,environmentId:'qa-fixture',releaseIdentityHash:version.identityHash,
+    configurationSha256:hash(config.bytes),environment:'isolated-production-equivalent',dataClass:'owned-synthetic',ownedStudyScope:'dedicated-tenant',permittedOperator:'qa-fixture',cleanupRequired:true,expiresAt});
+  const auth=write('permit.json',{contract:'controlled-qualification/1',projectId:project,releaseIdentityHash:version.identityHash,approvedPlanSha256:planHash,
+    configurationSha256:hash(config.bytes),markerSha256:hash(fs.readFileSync(marker)),beginAt,expiresAt,targetOrigin:target,environmentId:'qa-fixture',
+    executor:'Fixture operator',operatorUser:'qa-fixture',operatorPrincipalId:'operator-fixture-principal',categories:['oq','security'],ta3PlanSha256:null,oqSuites:Array.from({length:12},(_,i)=>i+1)});
+  const args=['--oq','--oq-suites','1-12','--controlled-qualification',auth,'--qualification-plan-reference',plan,'--target-config',config.file,'--executor','Fixture operator'];
+  const environment={OQ_USERNAME:'qa-fixture',QUALIFICATION_CLI_TEST_MARKER:marker,QUALIFICATION_CLI_TEST_AUTH_HASH:hash(fs.readFileSync(auth)),QUALIFICATION_CLI_TEST_PLAN_HASH:planHash};
+  for (const purpose of ['controlled-refused','controlled-approved']) {
+    const destination=path.join(retain,purpose);
+    const result=spawnCli(purpose,args,target,[...RELEASE,'--release-training','d'.repeat(40)],['--retain-root',destination],[],framework,files,environment);
+    if (purpose==='controlled-refused') {
+      assert.notEqual(result.status,0,result.output);
+      assert.match(result.output,/Test authority refused/);
+      assert.doesNotMatch(result.output,/OFFLINE_RUNNER /);
+    } else {
+      assert.match(result.output,/OFFLINE_RUNNER .*oq-runner/,result.output);
+      assert.match(result.output,/QUALIFICATION_FLAGS --synthetic-qualification,--allow-production-qualification/);
+      const dir=path.join(destination,fs.readdirSync(destination)[0]);
+      const verified=verifyPackage(dir);
+      assert.equal(verified.ok,true,verified.problems.join(' '));
+      assert.equal(verified.manifest!.synthetic,false);
+      const receipt=JSON.parse(fs.readFileSync(path.join(dir,'evidence/controlled-qualification/admission.json'),'utf8'));
+      assert.equal(receipt.authorizationHash,environment.QUALIFICATION_CLI_TEST_AUTH_HASH);
+      assert.equal(receipt.dataClass,'owned-synthetic');
+    }
+  }
+  const repeated=spawnCli('controlled-approved',args,target,[...RELEASE,'--release-training','d'.repeat(40)],['--retain-root',retain],[],framework,files,environment);
+  assert.match(repeated.output,/already been consumed/);
+  assert.doesNotMatch(repeated.output,/OFFLINE_RUNNER /);
+  const override=spawnCli('controlled-approved',[...args,'--synthetic-qualification'],target,RELEASE,['--retain-root',retain],[],framework,files,environment);
+  assert.match(override.output,/Separate engineering imports and production overrides/);
+  assert.doesNotMatch(override.output,/OFFLINE_RUNNER /);
 });

@@ -4,10 +4,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {createPackage,sealPackage,SYNTHETIC_ROOT_MARKER,verifyPackage} from '../runners/evidence-package';
 import {saveEvidence,setEvidenceMarking} from '../runners/evidence-capture';
-import {checkFiling,documentBytes,httpFilings,parseSelection,prepareCopy,retainedMaster,sha256,verifyCopy,verifyPriorEdition,type CopySelection,type FilingReader,type MasterReader} from '../runners/client-validation';
+import {checkFiling,readControlledRunApprovals,documentBytes,httpFilings,parseSelection,prepareCopy,retainedMaster,sha256,verifyCopy,verifyPriorEdition,type CopySelection,type FilingReader,type MasterReader} from '../runners/client-validation';
 import {assessChange,CHANGE_DOMAINS} from '../runners/continuing-qualification';
 import {main} from '../scripts/client-validation';
-import {releaseIdentityFromInputs,observeTargetVersion} from '../runners/release-identity';
+import {releaseIdentityFromInputs,observeTargetVersion,releaseStamp,type ReleaseIdentity} from '../runners/release-identity';
 import {temporaryCheckout,temporaryDirectory} from './generated-documents';
 
 const secret = 'private-fixture-only@example.invalid';
@@ -15,7 +15,7 @@ const project = '2d5dcd99-af80-4590-b134-35aa24fb2e84';
 const selection: CopySelection = {editionId: 'c39eb693-b22b-4056-b5c8-476cb1ed5e7c',recipientId:'83fa681a-b26d-4821-a650-ddbb3ad56406',
   audience:'prospect-overview',preparedAt:'2090-01-01T00:00:00.000Z',reviewDueAt:'2090-12-01T00:00:00.000Z',predecessorSha256:null};
 const reviewedAt = '2090-01-01T03:00:00.000Z';
-function sealed(t: TestContext, plan?: Record<string,string>) {
+function sealed(t: TestContext, plan?: Record<string,string>, release?:ReleaseIdentity) {
   const root = temporaryDirectory(t,'validation-client-');
   fs.writeFileSync(path.join(root,SYNTHETIC_ROOT_MARKER),'Synthetic test');
   const ref = path.join(root,'plan-reference.json');
@@ -25,7 +25,9 @@ function sealed(t: TestContext, plan?: Record<string,string>) {
     syntheticBasis:['synthetic-qualification'],frameworkCheckout:temporaryCheckout(t,'validation-client-framework-')});
   t.after(() => setEvidenceMarking(undefined));
   saveEvidence(pkg.dir,'oq',[{testCaseId:'OQ-032',timestamp:new Date().toISOString(),method:'GET',endpoint:secret,
-    responseStatus:200,responseBody:{answerKey:secret},passed:true,notes:secret}]);
+    responseStatus:200,responseBody:{answerKey:secret},passed:true,notes:secret,...(release?{releaseUnderTest:releaseStamp(release)}:{})}]);
+  if (release) for (const category of ['iq','pq'] as const) saveEvidence(pkg.dir,category,[{testCaseId:category.toUpperCase()+'-001',
+    timestamp:new Date().toISOString(),method:'GET',endpoint:'/fixture-only',responseStatus:200,responseBody:{},passed:true,notes:'Synthetic',releaseUnderTest:releaseStamp(release)}]);
   const result=sealPackage(pkg);
   return {root,dir:pkg.dir,pin:result.manifestSha256};
 }
@@ -152,7 +154,7 @@ test('qualified release copies bind actual observations, dated configuration, wa
   const release=await observeTargetVersion(releaseIdentityFromInputs(reported),'https://edc.fixture.invalid',async()=>Response.json({release:reported}));
   const planHash = sha256('intended-use-and-approved-plan');
   const ref = {contract:'qualification-plan-reference/1',projectId:project,releaseIdentityHash:release.identityHash,approvedPlanSha256:planHash};
-  const pkg=sealed(t,ref), verified=verifyPackage(pkg.dir);
+  const pkg=sealed(t,ref,release), verified=verifyPackage(pkg.dir);
   const configHash=sha256('observed-config');
   const reader: MasterReader={...retainedMaster,verify:()=>({...verified,manifest:{...verified.manifest!,synthetic:false,
     releaseUnderTest:release,executor:{name:'operator',osAccount:null},target:{baseUrl:'https://edc.fixture.invalid',observedAt,reportedVersion:'1'},
@@ -164,7 +166,7 @@ test('qualified release copies bind actual observations, dated configuration, wa
   const required=['intended-use-and-approved-plan','risk-acceptance-and-traceability','executed-iq-oq-pq','operational-controls-and-restore',
     'training-population-and-qualification','deviations-and-release-disposition','signature-configuration-and-independent-qa'];
   const originals={...Object.fromEntries(required.map(key=>[key,sha256(key)])),'effective-deployment-and-training-controls':sha256(documentBytes(deployment))};
-  const s:CopySelection={...selection,audience:'supplier-qualification',deployment,controlledOriginals:originals};
+  const s:CopySelection={...selection,programScope:'edc',audience:'supplier-qualification',deployment,controlledOriginals:originals};
   const copy=prepareCopy(pkg.dir,s,reader),bytes=documentBytes(copy);
   assert.ok(copy.limitations.some(r=>r.includes('Universal clinical duty')));
   assert.ok(copy.limitations.some(r=>r.includes('native proxy controls')));
@@ -181,6 +183,35 @@ test('qualified release copies bind actual observations, dated configuration, wa
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date('2090-07-01T00:00:00.000Z'),reader),/current controlled/);
   assert.throws(()=>prepareCopy(pkg.dir,{...s,deployment:{...deployment,clinicalDuty:'enforced'}},reader),/unbound/);
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,{completeness:async()=>completeness(entries)},new Date(reviewedAt),reader),/cited proof/);
+  const permitBytes=documentBytes({contract:'controlled-qualification/1',projectId:project,releaseIdentityHash:release.identityHash,approvedPlanSha256:planHash,
+    configurationSha256:configHash,markerSha256:sha256('marker'),beginAt:'2000-01-01T00:00:00.000Z',expiresAt:'2090-05-01T00:00:00.000Z',
+    targetOrigin:'https://edc.fixture.invalid',environmentId:'qa-fixture',executor:'operator',operatorUser:'fixture-login',operatorPrincipalId:'fixture-operator-id',
+    categories:['iq','oq','pq','security','dr','performance'],ta3PlanSha256:null,oqSuites:[]});
+  const permitHash=sha256(permitBytes);
+  const grant=proposal('validation-isolated-qualification-environment',permitHash,'2000-01-01T00:00:00.000Z');
+  const receipt={contract:'controlled-qualification-admission/1',projectId:project,decisionId:grant.proposal.decision.decisionId,
+    planDecisionId:'decision-validation-intended-use-and-approved-plan',authorizationHash:permitHash,releaseIdentityHash:release.identityHash,
+    markerSha256:sha256('marker'),eligibleUntil:'2090-05-01T00:00:00.000Z'};
+  const permitPath='inputs/controlled-qualification.json',receiptPath='evidence/controlled-qualification/admission.json';
+  const controlledReader:MasterReader={read:(dir,file)=>file===permitPath?permitBytes:file===receiptPath?documentBytes(receipt):reader.read(dir,file),
+    verify:dir=>{
+      const report=reader.verify(dir),manifest=report.manifest!;
+      return {...report,manifest:{...manifest,inputs:[...manifest.inputs,{role:'controlled-qualification',path:permitPath,sha256:permitHash,originalPath:'fake'}],
+        files:[...manifest.files,{path:receiptPath,sha256:sha256(documentBytes(receipt)),bytes:documentBytes(receipt).length},
+          {path:'evidence/controlled-qualification/observed-environment.json',sha256:sha256('marker'),bytes:6}]}};
+    }};
+  await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date(reviewedAt),controlledReader),/fixture cleanup/);
+  const clean=sha256('operator reconciled the owned records and QA witnessed cleanup');
+  const controlledSelection={...s,controlledOriginals:{...originals,'owned-fixture-cleanup-and-disposition':clean}};
+  const controlledBytes=documentBytes(prepareCopy(pkg.dir,controlledSelection,controlledReader));
+  const controlEntries=entries.filter(e=>e.requirement.requirementId!=='validation-recipient-copy').concat(grant,
+    proposal('validation-recipient-copy',sha256(controlledBytes)),proposal('validation-owned-fixture-cleanup-and-disposition',clean));
+  const controlFilings:FilingReader={completeness:async()=>({...await etmf.completeness(project) as ReturnType<typeof completeness>,
+    ...completeness(controlEntries),originalChecks:[...completeness(controlEntries).originalChecks,...(await etmf.completeness(project) as ReturnType<typeof completeness>).originalChecks
+      .filter(r=>r.documentId.endsWith('Sha256'))]})};
+  assert.equal((await checkFiling(pkg.dir,controlledBytes,controlledSelection,project,controlFilings,new Date(reviewedAt),controlledReader)).originals.length,9);
+  receipt.eligibleUntil='1999-01-01T00:00:00.000Z';
+  await assert.rejects(checkFiling(pkg.dir,controlledBytes,controlledSelection,project,controlFilings,new Date(reviewedAt),controlledReader),/not completed/);
   const planIndex = entries.findIndex(e => e.requirement.requirementId === 'validation-intended-use-and-approved-plan');
   const priorApproval = entries[planIndex];
   entries[planIndex] = proposal('validation-intended-use-and-approved-plan',planHash,reviewedAt);
@@ -188,4 +219,85 @@ test('qualified release copies bind actual observations, dated configuration, wa
   entries[planIndex] = priorApproval;
   entries.pop();
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date(reviewedAt),reader),/policy requirement/);
+});
+
+test('scope selects the specified program denominators, package index and qualification limitations',t=>{
+  const pkg=sealed(t);
+  const edc=prepareCopy(pkg.dir,{...selection,programScope:'edc'});
+  const ta3=prepareCopy(pkg.dir,{...selection,programScope:'edc-ta3'});
+  const pilot=prepareCopy(pkg.dir,{...selection,programScope:'edc-pilot'});
+  assert.equal(edc.qualification.find(r=>r.category==='oq')?.requiredCases,205);
+  assert.equal(ta3.qualification.find(r=>r.category==='oq')?.requiredCases,244);
+  assert.equal(ta3.qualification.find(r=>r.category==='benchmark')?.requiredCases,6);
+  assert.ok(pilot.qualification.find(r=>r.category==='benchmark')!.requiredCases>21);
+  assert.ok(!edc.index.some(i=>/^(22|23)-/.test(i.documentId)));
+  assert.ok(ta3.index.some(i=>i.documentId==='22-platform-validation-summary'));
+  assert.ok(pilot.index.some(i=>i.documentId==='23-pilot-validation-plan'));
+  assert.ok(!edc.limitations.some(l=>/W-1|O-7/.test(l)));
+  assert.ok(ta3.limitations.some(l=>/O-7/.test(l)));
+});
+
+test('controlled qualification authority requires both exact independent signatures before start and separates the operator from QA', async()=>{
+  const permit=sha256('fixture-permit'),plan=sha256('fixture-plan');
+  const entries=[proposal('validation-isolated-qualification-environment',permit,'2000-01-01T00:00:00.000Z'),
+    proposal('validation-intended-use-and-approved-plan',plan,'2000-01-01T00:00:00.000Z')];
+  const reader:FilingReader={completeness:async()=>completeness(entries)};
+  assert.ok((await readControlledRunApprovals(reader,project,permit,plan,reviewedAt,'operator-principal')).decisionId);
+  await assert.rejects(readControlledRunApprovals(reader,project,permit,plan,reviewedAt,'reviewer'),/independent/);
+  await assert.rejects(readControlledRunApprovals(reader,project,permit,plan,'1999-01-01T00:00:00.000Z','operator-principal'),/before execution/);
+  await assert.rejects(readControlledRunApprovals(reader,project,sha256('wrong permit'),plan,reviewedAt,'operator-principal'),/bind this original/);
+  entries[0].proposal.decision.signature.authenticationMethod='unverified';
+  await assert.rejects(readControlledRunApprovals(reader,project,permit,plan,reviewedAt,'operator-principal'),/signature/);
+});
+
+test('the controlled transport confines each credential and request to its authorized origin and lifetime',async t=>{
+  const {qualificationFetch,withControlledTarget}=await import('../runners/qualification-transport');
+  const initial=globalThis.fetch; t.after(()=>{globalThis.fetch=initial;});
+  const calls:{url:string;redirect?:string}[]=[];
+  globalThis.fetch=async(input,init)=>{calls.push({url:input.toString(),redirect:init?.redirect});return Response.json({ok:true});};
+  const origin='https://qualification.invalid';
+  await withControlledTarget(origin,new Date(Date.now()+10000).toISOString(),async()=>{
+    await qualificationFetch(origin+'/api/fixture',{headers:{Authorization:'Bearer fixture-only'}});
+    await assert.rejects(qualificationFetch('https://other.invalid/api/fixture'),/outside/);
+  });
+  await assert.rejects(withControlledTarget(origin,new Date(Date.now()-1).toISOString(),()=>qualificationFetch(origin+'/api/fixture')),/window/);
+  assert.deepEqual(calls,[{url:origin+'/api/fixture',redirect:'error'}]);
+});
+test('marker reader enforces its response bound and does not follow redirects',async()=>{
+  const {httpsMarker,MARKER_PATH}=await import('../runners/controlled-qualification');
+  const marker=Buffer.from('{"fixture":true}');
+  const read=httpsMarker(async(url,options)=>{
+    assert.equal(new URL(String(url)).pathname,MARKER_PATH);assert.equal(options?.redirect,'error');
+    return new Response(marker);
+  });
+  assert.deepEqual(await read('https://qa.invalid'),marker);
+  await assert.rejects(httpsMarker(async()=>new Response('x'.repeat(8193)))('https://qa.invalid'),/invalid size/);
+  await assert.rejects(httpsMarker(async()=>new Response(null,{status:403}))('https://qa.invalid'),/unavailable/);
+});
+
+test('admission fails on an unobserved target, wrong case selection, changed or expired marker and mismatched effective configuration',async()=>{
+  const {admitControlledRun} = await import('../runners/controlled-qualification');
+  const components={api:'1'.repeat(40),ui:'2'.repeat(40),training:'3'.repeat(40),core:'none'};
+  const declared=releaseIdentityFromInputs(components);
+  const target='https://qual.fixture.invalid';
+  const observed=await observeTargetVersion({...declared,framework:{...declared.framework,dirty:false,commit:'4'.repeat(40)}},target,async()=>Response.json({release:components}));
+  const now=new Date('2090-06-05T18:00:00Z'), configHash=sha256('configuration');
+  const expiresAt='2090-06-05T19:00:00.000Z',beginAt='2090-06-05T16:00:00.000Z';
+  const c={release:observed,target,createdAt:'2090-06-05T17:59:00.000Z',now,executor:'Fixture operator',operator:'fixture-login',project,
+    planHash:sha256('plan'),configHash,categories:['oq','security'],ta3PlanHash:null,oqSuites:[1,2]};
+  const marker={contract:'qualification-environment/1',origin:target,environmentId:'fixture',releaseIdentityHash:observed.identityHash,configurationSha256:configHash,
+    environment:'isolated-production-equivalent',dataClass:'owned-synthetic',ownedStudyScope:'dedicated-tenant',permittedOperator:c.operator,cleanupRequired:true,expiresAt};
+  const bytes=(object:unknown)=>Buffer.from(JSON.stringify(object));
+  const a={contract:'controlled-qualification/1',projectId:project,releaseIdentityHash:observed.identityHash,approvedPlanSha256:c.planHash,configurationSha256:c.configHash,
+    markerSha256:sha256(bytes(marker)),beginAt,expiresAt,targetOrigin:target,environmentId:'fixture',executor:c.executor,operatorUser:c.operator,
+    operatorPrincipalId:'synthetic-tmf-principal',categories:c.categories,ta3PlanSha256:null,oqSuites:c.oqSuites};
+  const authority={approve:async()=>({decisionId:'fixture grant',planDecisionId:'fixture plan'}),readMarker:async()=>bytes(marker)};
+  assert.equal((await admitControlledRun(bytes(a),c,authority)).receipt.dataClass,'owned-synthetic');
+  for (const changed of [{release:declared},{operator:'other'},{oqSuites:[1]},{configHash:sha256('other')},{target:'https://other.invalid'}]) {
+    await assert.rejects(admitControlledRun(bytes(a),{...c,...changed},authority),/do not match/);
+  }
+  await assert.rejects(admitControlledRun(bytes({...a,markerSha256:sha256('wrong')}),c,authority),/changed/);
+  for (const m of [{...marker,environment:'production'},{...marker,configurationSha256:sha256('other')},{...marker,expiresAt:beginAt}]) {
+    await assert.rejects(admitControlledRun(bytes({...a,markerSha256:sha256(bytes(m))}),c,{...authority,readMarker:async()=>bytes(m)}),/does not affirm/);
+  }
 });

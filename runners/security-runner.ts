@@ -1,3 +1,4 @@
+import { qualificationFetch } from './qualification-transport';
 import { login, optionalQualificationCredentials } from './auth';
 import {
   type EvidenceResult,
@@ -152,7 +153,7 @@ export async function testCorsPreflight(baseUrl: string): Promise<EvidenceResult
   const timestamp = new Date().toISOString();
 
   try {
-    const response = await fetch(fullUrl, {
+    const response = await qualificationFetch(fullUrl, {
       method: 'OPTIONS',
       signal: AbortSignal.timeout(30000),
       headers: {
@@ -231,7 +232,7 @@ async function testContentTypeEnforcement(baseUrl: string): Promise<EvidenceResu
   const timestamp = new Date().toISOString();
 
   try {
-    const response = await fetch(fullUrl, {
+    const response = await qualificationFetch(fullUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain' },
       body: 'username=admin&password=admin',

@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { caseState, EXPECTED_CASES } from '../generators/helpers/qualification-state';
+import { TA3_OQ_CASES } from '../config/ta3-oq-cases';
+import { TA3_PQ_CASES } from '../config/ta3-pq-cases';
+import { PILOT_PQ_CASES } from '../config/pilot-cases';
 import { PART11_MAPPINGS } from '../generators/helpers/compliance-mapping';
 import { VALIDATION_PACKAGE_REQUIREMENT } from '../generators/helpers/tmf-filing';
 import { canonicalJson, isRecord, requireEvidenceResults, strictObject } from './evidence-capture';
@@ -34,7 +37,7 @@ const supplierOriginals = ['intended-use-and-approved-plan','risk-acceptance-and
   'operational-controls-and-restore','training-population-and-qualification','deviations-and-release-disposition',
   'signature-configuration-and-independent-qa','effective-deployment-and-training-controls'] as const;
 const sponsorOriginals = ['study-configuration-and-uat','site-delegation-and-training','interface-reconciliation-and-cutover','post-closure-access'] as const;
-const originalIds = [...supplierOriginals,...sponsorOriginals];
+const originalIds = [...supplierOriginals,...sponsorOriginals,'owned-fixture-cleanup-and-disposition'] as const;
 type OriginalId = typeof originalIds[number];
 const deployPins = ['parentManifestSha256','releaseIdentityHash','configurationSha256','apiImageSha256','webAssetSha256','buildReceiptSha256',
   'routeObservationSha256','configurationObservationSha256','waiverObservationSha256','importPolicySha256'] as const;
@@ -48,13 +51,15 @@ export interface CopySelection {
   audience: typeof EDITION_TYPES[number]; predecessorSha256: string | null;
   controlledOriginals?: Partial<Record<OriginalId,string>>;
   deployment?: DeploymentReadback;
+  programScope?: 'edc'|'edc-ta3'|'edc-pilot'|'edc-ta3-pilot';
 }
 export function parseSelection(raw: unknown): CopySelection {
-  const v = strictObject(raw, 'Copy selection', ['editionId','recipientId','preparedAt','reviewDueAt','audience','predecessorSha256'], ['controlledOriginals','deployment']);
+  const v = strictObject(raw, 'Copy selection', ['editionId','recipientId','preparedAt','reviewDueAt','audience','predecessorSha256'], ['controlledOriginals','deployment','programScope']);
   requireFact(typeof v.editionId === 'string' && uuid.test(v.editionId) && typeof v.recipientId === 'string' && uuid.test(v.recipientId)
     && instant(v.preparedAt) && instant(v.reviewDueAt) && v.preparedAt < v.reviewDueAt
     && EDITION_TYPES.some(t => t === v.audience) && (v.predecessorSha256 === null || typeof v.predecessorSha256 === 'string'
     && SHA256_HEX.test(v.predecessorSha256)), 'Invalid recipient, edition, classification, predecessor or review dates.');
+  requireFact(v.programScope===undefined || ['edc','edc-ta3','edc-pilot','edc-ta3-pilot'].includes(String(v.programScope)),'Invalid program scope.');
   if (v.controlledOriginals !== undefined) {
     const pins = strictObject(v.controlledOriginals, 'Controlled original pins', [], originalIds);
     requireFact(Object.values(pins).every(value => typeof value === 'string' && SHA256_HEX.test(value)), 'Invalid controlled original digest.');
@@ -96,7 +101,17 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
   }
   const exampleId = trace.testCaseIds[0];
   const samples: { runnerOutcome: 'passed'|'failed'|'pending'; originalRecordSha256: string }[] = [];
-  const qualification = manifest.categories.map(category => {
+  const ta3Oq = new Set<string>(TA3_OQ_CASES.map(c=>c.id));
+  const imports = [...(copy.programScope?.includes('ta3') ? TA3_PQ_CASES.map(c=>c.id) : []),
+    ...(copy.programScope?.includes('pilot') ? PILOT_PQ_CASES.map(c=>c.id) : [])];
+  const expectedCases = (category:typeof manifest.categories[number]['category']) => {
+    if (category==='benchmark' && copy.programScope) return imports;
+    const cases = EXPECTED_CASES[category] ?? [];
+    return category==='oq' && copy.programScope && !copy.programScope.includes('ta3') ? cases.filter(id=>!ta3Oq.has(id)) : cases;
+  };
+  const selectedCategories=manifest.categories.filter(c=>!copy.programScope || (c.category!=='benchmark' || imports.length>0)
+    && (c.category!=='p13' || copy.programScope.includes('pilot')));
+  const qualification = selectedCategories.map(category => {
     const relative = 'evidence/' + category.category + '/' + category.category + '-results.json';
     const file = manifest.files.find(entry => entry.path === relative);
     requireFact(file,'Category evidence file missing from the master.');
@@ -105,7 +120,9 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
     const records: unknown = JSON.parse(bytes.toString('utf8'));
     requireEvidenceResults(records, relative);
     const counts = {passed:0,failed:0,pending:0};
-    for (const result of records) {
+    const scopedRecords=records.filter(r=>!copy.programScope || (category.category!=='benchmark' || imports.includes(r.testCaseId))
+      && (category.category!=='oq' || copy.programScope.includes('ta3') || !ta3Oq.has(r.testCaseId) && !r.testCaseId.startsWith('OQ-TA3')));
+    for (const result of scopedRecords) {
       const pinned = release && result.releaseUnderTest && canonicalJson(releaseStamp(release), 'release') === canonicalJson(result.releaseUnderTest, 'stamp');
       const state = caseState(result);
       const outcome = state === 'passed' && !pinned ? 'pending' : state;
@@ -113,15 +130,16 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
       if (category.category === 'oq' && result.testCaseId === exampleId) samples.push({runnerOutcome: outcome,
         originalRecordSha256: sha256(canonicalJson(result, 'original record'))});
     }
-    const expected = EXPECTED_CASES[category.category] ?? [];
-    const recorded = new Set(records.map(r => r.testCaseId));
+    const expected = expectedCases(category.category);
+    const recorded = new Set(scopedRecords.map(r => r.testCaseId));
     const missingCases = expected.filter(id => !recorded.has(id)).length;
-    return {category:category.category,total:records.length,reportedPassed:category.passed,requiredCases:expected.length,missingCases,...counts};
+    return {category:category.category,total:scopedRecords.length,reportedPassed:scopedRecords.filter(r=>r.passed).length,requiredCases:expected.length,missingCases,...counts};
 
   });
-  for (const category of ['iq','oq','pq'] as const) {
+  for (const category of ['iq','oq','pq','benchmark'] as const) {
+    if (category==='benchmark' && !imports.length) continue;
     if (qualification.some(c => c.category === category)) continue;
-    const expected = EXPECTED_CASES[category]!.length;
+    const expected = expectedCases(category).length;
     qualification.push({category,total:0,reportedPassed:0,passed:0,failed:0,pending:0,requiredCases:expected,missingCases:expected});
   }
   const holds: string[] = [];
@@ -135,10 +153,10 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
     if (copy.deployment.clinicalDuty !== 'enforced' || copy.deployment.importedStudyDuty !== 'enforced') holds.push('Universal clinical duty enforcement cannot be concluded for this scope. Review the controlled waivers, import exemptions and procedures.');
   }
   const inventory = manifest.configurationUnderTest?.flags.INSPECTION_COPY_TA3_INVENTORY;
-  holds.push(inventory === false ? 'W-1 inspection inventory declared disabled. QA confirms the scope exclusion.'
+  if (copy.programScope===undefined || copy.programScope.includes('ta3')) holds.push(inventory === false ? 'W-1 inspection inventory declared disabled. QA confirms the scope exclusion.'
     : 'W-1 inspection inventory requires its release-bound suite 18 case and original-row evidence.');
-  holds.push('O-7 deviation performance claims require the retained scorer, reconstruction and PQT-001 through PQT-006; QA determines applicability.');
-  for (const category of ['iq','oq','pq'] as const) {
+  if (copy.programScope===undefined || copy.programScope.includes('ta3')) holds.push('O-7 deviation performance claims require the retained scorer, reconstruction and PQT-001 through PQT-006; QA determines applicability.');
+  for (const category of ['iq','oq','pq',...(imports.length?['benchmark']:[])] as const) {
     const run = qualification.find(c => c.category === category);
     if (!run || !run.total || run.failed || run.pending || run.missingCases) holds.push(category.toUpperCase() + ' requires case reconciliation and controlled disposition');
   }
@@ -147,7 +165,8 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
     owner: 'Supplier QA and document control', classification: manifest.synthetic ? 'Synthetic engineering example · Unissued' : 'Recipient edition prepared for document control',
     evidenceClass: manifest.synthetic ? 'synthetic' as const : 'release-observations' as const, selection: copy,
     parent: {manifestSha256, packageHash: manifest.packageHash, releaseIdentityHash: release?.identityHash ?? null},
-    index: controlledIndex.map(documentId => ({documentId, originalSha256: manifest.files.find(f => f.path === documentId + '.md')?.sha256 ?? null})),
+    index: [...controlledIndex,...(copy.programScope?.includes('ta3') ? ['22-platform-validation-summary'] : []),
+      ...(copy.programScope?.includes('pilot') ? ['23-pilot-validation-plan'] : [])].map(documentId => ({documentId, originalSha256: manifest.files.find(f => f.path === documentId + '.md')?.sha256 ?? null})),
     controls: RESPONSIBILITIES, qualification, limitations: holds,
     sampleTrace: {regulatorySection: trace.section, control: trace.title, caseId: exampleId, sample: samples[0] ?? null,
       originalFileSha256: manifest.files.find(f => f.path === 'evidence/oq/oq-results.json')?.sha256 ?? null,
@@ -166,6 +185,7 @@ export function readableCopy(copy: RecipientEdition | ArchivedV1): Buffer {
   const lines = [heading, '', (synthetic ? copy.product : copy.classification) + ' · ' + s.audience, '',
     '| Edition | Recipient reference | Prepared (UTC) | Review due (UTC) |',
     '|---|---|---|---|', `| ${s.editionId} | ${s.recipientId} | ${s.preparedAt} | ${s.reviewDueAt} |`, '',
+    ...(s.programScope ? ['Selected program scope: '+({'edc':'EDC only','edc-ta3':'EDC and TA3','edc-pilot':'EDC and pilot','edc-ta3-pilot':'EDC, TA3 and pilot'})[s.programScope]+'.',''] : []),
     copy.intendedUse, '', '**Release identity SHA-256** ' + (copy.parent.releaseIdentityHash ?? 'Unconfirmed'),
     '', '**Sealed parent manifest SHA-256** ' + copy.parent.manifestSha256,
     '', '**Package SHA-256** ' + copy.parent.packageHash,
@@ -234,7 +254,7 @@ function verifiedOriginal(census: Record<string,unknown>, hash: string): void {
   requireFact(Array.isArray(census.originalChecks) && census.originalChecks.some(r => isRecord(r) && nonempty(r.documentId)
     && r.contentHash === hash && r.valid === true), 'Independent original-byte check is missing for a cited proof.');
 }
-function signedAssignment(census: Record<string, unknown>, requirement: string, expectedHash: string) {
+function signedAssignment(census: Record<string, unknown>, requirement: string, expectedHash: string, excludedReviewer?:string) {
   const slot = one(census.requirements, r => r.requirementId === requirement, 'Missing or ambiguous policy requirement.');
   const binding = slot.binding;
   requireFact(slot.status === 'satisfied' && Array.isArray(slot.holds) && !slot.holds.length && isRecord(slot.scope) && slot.scope.level === 'platform'
@@ -258,7 +278,16 @@ function signedAssignment(census: Record<string, unknown>, requirement: string, 
     && nonempty(sig.signatureSessionId) && nonempty(sig.issuer) && Number.isSafeInteger(sig.authenticationTime)
     && sig.signedEntityType === 'tmf-document-assignment' && sig.signedEntityId === binding.proposalId
     && sig.signedRecordHash === 'sha256:' + binding.proposalHash && sig.signedSourceHash === decision.sourceHash, 'Unverified or unbound eTMF decision signature.');
+  requireFact(excludedReviewer===undefined || excludedReviewer!==decision.reviewedBy,'Controlled approval requires an independent reviewer.');
   return {decisionId: decision.decisionId, reviewedAt: sig.signingTimestamp};
+}
+export async function readControlledRunApprovals(reader: FilingReader, project: string, authorizationHash:string,planHash:string,createdAt:string,operator:string) {
+  const census=await reader.completeness(project);
+  requireFact(isRecord(census) && census.projectId===project && census.scopeAuthority==='independently-approved-policy','Controlled target policy unavailable.');
+  const plan=signedAssignment(census,'validation-intended-use-and-approved-plan',planHash,operator);
+  const permit=signedAssignment(census,'validation-isolated-qualification-environment',authorizationHash,operator);
+  requireFact(plan.reviewedAt<createdAt && permit.reviewedAt<createdAt && plan.decisionId!==permit.decisionId,'Controlled qualification requires independent approval before execution.');
+  return {decisionId:permit.decisionId,planDecisionId:plan.decisionId};
 }
 export async function checkFiling(directory: string, bytes: Buffer, selection: CopySelection, projectId: string, reader: FilingReader,
   now: Date, master: MasterReader = retainedMaster, delivered?: unknown) {
@@ -272,9 +301,35 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
   if (selection.audience !== 'prospect-overview') {
     requireFact(!manifest.synthetic && manifest.executed && runOfRecord && manifest.executor && observedComponentTuple(manifest.releaseUnderTest) === 'matched'
       && manifest.target?.observedAt && manifest.configurationUnderTest && !manifest.configurationUnderTest.mismatches.length, 'Release and study dossiers require a selected run of record.');
+    requireFact(['iq','oq','pq'].every(name=>checked.copy.qualification.some(r=>r.category===name && r.total>0 && r.passed>0)),
+      'The dossier requires release-bound observations from each IQ, OQ and PQ population.');
+    requireFact(selection.programScope,'Select the offered EDC, TA3 and pilot scope explicitly.');
+    if (selection.programScope.includes('ta3') || selection.programScope.includes('pilot')) {
+      requireFact(checked.copy.index.filter(i=>i.documentId.startsWith('22-') || i.documentId.startsWith('23-')).every(i=>i.originalSha256),
+        'The selected program has no retained appendix.');
+    }
+    const authorization=manifest.inputs.find(i=>i.role==='controlled-qualification');
+    if (authorization) {
+      requireFact(selection.controlledOriginals?.['owned-fixture-cleanup-and-disposition'], 'Controlled fixture cleanup, reconciliation and independent disposition are required.');
+      const original=master.read(directory,authorization.path);
+      requireFact(sha256(original)===authorization.sha256,'Controlled authorization original changed.');
+      const {parseControlledRun}=await import('./controlled-qualification');
+      const permit=parseControlledRun(JSON.parse(original.toString('utf8').replace(/^\uFEFF/,'')),'Controlled run');
+      const receiptFile=manifest.files.find(f=>f.path==='evidence/controlled-qualification/admission.json');
+      const marker=manifest.files.find(f=>f.path==='evidence/controlled-qualification/observed-environment.json');
+      requireFact(receiptFile && marker?.sha256===permit.markerSha256,'Controlled qualification admission or target observation is missing.');
+      const raw=master.read(directory,receiptFile.path);
+      requireFact(sha256(raw)===receiptFile.sha256,'Controlled admission readback changed.');
+      const receipt:unknown=JSON.parse(raw.toString('utf8'));
+      const signers=await readControlledRunApprovals(reader,projectId,authorization.sha256,permit.approvedPlanSha256,manifest.createdAt,permit.operatorPrincipalId);
+      requireFact(isRecord(receipt) && receipt.contract==='controlled-qualification-admission/1' && receipt.projectId===projectId
+        && receipt.decisionId===signers.decisionId && receipt.planDecisionId===signers.planDecisionId && receipt.authorizationHash===authorization.sha256
+        && receipt.releaseIdentityHash===manifest.releaseUnderTest?.identityHash && receipt.markerSha256===marker.sha256
+        && instant(receipt.eligibleUntil) && receipt.eligibleUntil<=permit.expiresAt && new Date(manifest.sealedAt).toISOString()<receipt.eligibleUntil,'Controlled qualification was not completed under its selected grant.');
+    }
     requireFact(selection.deployment && (delivered !== undefined || now.toISOString() < selection.deployment.reviewDueAt), 'A current controlled deployment and training policy readback is required.');
   }
-  const required = selection.audience === 'prospect-overview' ? [] : selection.audience === 'supplier-qualification' ? supplierOriginals : originalIds;
+  const required = selection.audience === 'prospect-overview' ? [] : selection.audience === 'supplier-qualification' ? supplierOriginals : [...supplierOriginals,...sponsorOriginals];
   for (const id of required) requireFact(selection.controlledOriginals?.[id], 'Missing controlled original for ' + id + '.');
   const parentApproval = signedAssignment(census, ISSUE_REQUIREMENTS.master, checked.copy.parent.manifestSha256);
   const editionApproval = signedAssignment(census, ISSUE_REQUIREMENTS.copy, checked.sha256);

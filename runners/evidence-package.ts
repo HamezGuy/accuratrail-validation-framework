@@ -18,6 +18,7 @@ import {
   configurationUnderTest, parseConfigurationUnderTest, parseTargetConfiguration,
   CONFIGURATION_MISMATCH_REQUIRED, CONFIGURATION_UNDER_TEST_REQUIRED, type ConfigurationUnderTest,
 } from './target-configuration';
+import { parseControlledRun } from './controlled-qualification';
 import { parseTa3OqPlan } from './ta3-oq-plan';
 import {
   loadPlatformEvidencePlan, parsePlatformEvidencePlan, planEntries, PACKAGE_EVIDENCE_KIND,
@@ -69,7 +70,7 @@ const PUBLIC_DATA_CITATION = 'declared public data under the filed basis';
  * target-configuration the --target-config declaration and platform-evidence-plan the
  * --platform-evidence plan of the platform summary. */
 export const INPUT_ROLES = [
-  'ta3-oq-plan', 'qualification-plan-reference', 'platform-evidence-plan', 'p13-plan', 'training-evidence',
+  'ta3-oq-plan', 'qualification-plan-reference', 'controlled-qualification', 'platform-evidence-plan', 'p13-plan', 'training-evidence',
   'benchmark-run-summary', 'benchmark-metrics', 'target-configuration',
 ] as const;
 export type PackageInputRole = typeof INPUT_ROLES[number];
@@ -443,6 +444,7 @@ export function parseQualificationPlanReference(raw: unknown, at: string) {
 const INPUT_CONTRACTS: Partial<Record<PackageInputRole, (value: unknown, at: string) => void>> = {
   'target-configuration': (value, at) => { parseTargetConfiguration(value, at); },
   'qualification-plan-reference': parseQualificationPlanReference,
+  'controlled-qualification': parseControlledRun,
   'ta3-oq-plan': (value, at) => { parseTa3OqPlan(value, at); },
   'platform-evidence-plan': (value, at) => { parsePlatformEvidencePlan(value, at); },
 };
@@ -576,7 +578,7 @@ export function createScratchRun(options: ScratchRunOptions): ScratchRun {
 /** Copies and hashes one more plan or declaration into inputs/<role>.json. */
 export function retainInput(evidencePackage: EvidencePackage, role: PackageInputRole, file: string): PackageInput {
   packageCheck(!evidencePackage.sealed, `Package ${evidencePackage.dir} is sealed; nothing more is retained in it.`);
-  packageCheck(role !== 'qualification-plan-reference','The preapproved plan reference can only be recorded at package creation.');
+  packageCheck(role !== 'qualification-plan-reference' && role !== 'controlled-qualification','The preapproved plan reference can only be recorded at package creation.');
   return writeInput(evidencePackage, prepareInput({ role, file }));
 }
 

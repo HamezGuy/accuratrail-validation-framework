@@ -221,6 +221,7 @@
           "enum": [
             "ta3-oq-plan",
             "qualification-plan-reference",
+            "controlled-qualification",
             "platform-evidence-plan",
             "p13-plan",
             "training-evidence",

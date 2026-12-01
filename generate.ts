@@ -49,6 +49,7 @@ interface CliArgs {
   /** The validation-target-configuration/1 declaration of the live runners' target (IQ-033). */
   targetConfig?: string;
   approvedPlanReference?: string;
+  controlledQualification?: string;
   /** The ta3-oq-plan/1 the OQ suites 13 to 18 run from. */
   ta3OqPlan?: string;
   /** `--oq-suites`: the OQ suites to run; every suite when absent. */
@@ -146,6 +147,7 @@ function parseArgs(): CliArgs {
       case '--benchmark-evaluator-root':
       case '--target-config':
       case '--qualification-plan-reference':
+      case '--controlled-qualification':
       case '--ta3-oq-plan':
       case '--platform-evidence':
       case '--platform-root': {
@@ -154,6 +156,7 @@ function parseArgs(): CliArgs {
         if (arg === '--benchmark-run') args.benchmarkRun = value;
         else if (arg === '--p13-plan') args.p13Plan = value;
         else if (arg === '--training-evidence') args.trainingEvidence = value;
+        else if (arg === '--controlled-qualification') args.controlledQualification = value;
         else if (arg === '--qualification-plan-reference') args.approvedPlanReference = value;
         else if (arg === '--target-config') args.targetConfig = value;
         else if (arg === '--ta3-oq-plan') args.ta3OqPlan = value;
@@ -200,6 +203,10 @@ function parseArgs(): CliArgs {
   if (args.benchmarkEvaluatorRoot && !args.benchmarkRun) throw new Error('--benchmark-evaluator-root requires --benchmark-run');
   if (args.retainRoot && args.noRetain) throw new Error('Pass --retain-root or --no-retain, not both.');
   // A documents run reads no declaration, as it imports no evidence.
+  if (args.controlledQualification && (!args.approvedPlanReference || !args.targetConfig || !args.retainRoot || !args.executor || args.docsOnly
+    || args.allowDirtyFramework || args.allowProductionTarget || args.qualificationFlags.length || args.benchmarkRun || args.p13Plan || args.platformEvidence || args.trainingEvidence)) {
+    throw new Error('--controlled-qualification requires a retained, clean release, operator, protocol and configuration. Separate engineering imports and production overrides.');
+  }
   if (args.approvedPlanReference && (!args.retainRoot || args.docsOnly || !liveRunnerSelected(args))) throw new Error('--qualification-plan-reference requires a retained live-runner package.');
   if (args.targetConfig && !args.docsOnly && !liveRunnerSelected(args)) {
     throw new Error('--target-config declares the configuration of the live runners\' target; select a live runner '
@@ -210,7 +217,7 @@ function parseArgs(): CliArgs {
     throw new Error(`${args.ta3OqPlan ? '--ta3-oq-plan' : '--oq-suites'} is an option of the OQ runner; select --oq or --all.`);
   }
   // The TA3 suites write owned records into the study the plan names, like the owned fixture: synthetic qualification only.
-  if (!args.docsOnly && args.ta3OqPlan && !args.qualificationFlags.includes('--synthetic-qualification')) {
+  if (!args.docsOnly && args.ta3OqPlan && !args.controlledQualification && !args.qualificationFlags.includes('--synthetic-qualification')) {
     throw new Error('--ta3-oq-plan runs the TA3 OQ suites, which write owned synthetic records into the study the plan names; pass --synthetic-qualification.');
   }
   if (!args.docsOnly && liveRunnerSelected(args)) {
@@ -363,6 +370,7 @@ function packageInputs(args: CliArgs): PackageInputSource[] {
   if (args.trainingEvidence) inputs.push({ role: 'training-evidence', file: args.trainingEvidence });
   if (!args.docsOnly && args.p13Plan) inputs.push({ role: 'p13-plan', file: args.p13Plan });
   if (!args.docsOnly && args.benchmarkRun) inputs.push(...benchmarkRunInputs(args.benchmarkRun));
+  if (args.controlledQualification) inputs.push({role:'controlled-qualification',file:args.controlledQualification});
   if (args.approvedPlanReference) inputs.push({role:'qualification-plan-reference',file:args.approvedPlanReference});
   if (!args.docsOnly && args.targetConfig) inputs.push({ role: 'target-configuration', file: args.targetConfig });
   if (!args.docsOnly && args.ta3OqPlan) inputs.push({ role: 'ta3-oq-plan', file: args.ta3OqPlan });
@@ -648,11 +656,27 @@ async function generateInto(args: CliArgs, outputDir: string, retention: Retenti
     }
 
     let releaseVerified = true;
+    let controlledUntil: string | undefined;
+    let admittedFixtureFlags: readonly string[] = args.qualificationFlags;
     if (liveRunnerSelected(args) && args.releaseIdentity) {
       try {
         const observed = await observeTargetVersion(args.releaseIdentity, args.baseUrl as string);
         setReleaseIdentity(observed);
         const target = observed.target!;
+        if (args.controlledQualification) {
+          if (!retained) throw new Error('Controlled qualification needs retained input originals.');
+          const admission = await (require('./runners/controlled-qualification-cli') as typeof import('./runners/controlled-qualification-cli')).admitRetainedRun(retained,observed,{
+            target:args.baseUrl!,executor:args.executor!,operator:process.env.OQ_USERNAME ?? '',
+            categories:[args.runIq && 'iq',args.runOq && 'oq',args.runPq && 'pq',(args.runSecurity||args.runOq) && 'security',
+              (args.runDr||args.runPq) && 'dr',(args.runPerf||args.runPq) && 'performance'].filter((category):category is string=>typeof category==='string'),
+            oqSuites:args.runOq ? [...((args.oqSuites ?? ALL_OQ_SUITES).base ? Array.from({length:12},(_,i)=>i+1) : []),
+              ...(args.oqSuites ?? ALL_OQ_SUITES).ta3] : []
+          });
+          // This existing runner option authorizes owned fixture data only. The package purpose was determined at creation.
+          if (admission.contract!=='controlled-qualification-admission/1') throw new Error('Controlled qualification admission unavailable.');
+          controlledUntil=admission.eligibleUntil;
+          admittedFixtureFlags=['--synthetic-qualification','--allow-production-qualification'];
+        }
         console.log(target.error
           ? `  [WARN] Target version endpoint unavailable (${target.error}); release identity is operator input only.`
           : `  [OK] Target reports version ${target.version ?? 'none'}${target.release ? ' and its release components' : ''}.`);
@@ -680,14 +704,22 @@ async function generateInto(args: CliArgs, outputDir: string, retention: Retenti
 
     for (const runner of runners) {
       if (!runner.flag || !releaseVerified) continue;
+      if (controlledUntil && new Date().toISOString()>=controlledUntil) {
+        runnersFailed++;
+        console.error('  [FAIL] Controlled authorization expired before '+runner.name);
+        break;
+      }
       try {
         const mod = require(runner.file) as {
           run: (outputDir: string, baseUrl: string, workspaceRoot: string, qualificationFlags: readonly string[], options?: Record<string, unknown>) => Promise<EvidenceResult[]>;
         };
         // Runner-specific options go only to the runner that takes them.
-        const results = runner.options
-          ? await mod.run(outputDir, args.baseUrl as string, WORKSPACE_ROOT, args.qualificationFlags, runner.options)
-          : await mod.run(outputDir, args.baseUrl as string, WORKSPACE_ROOT, args.qualificationFlags);
+        const execute = () => runner.options
+          ? mod.run(outputDir, args.baseUrl as string, WORKSPACE_ROOT, admittedFixtureFlags, runner.options)
+          : mod.run(outputDir, args.baseUrl as string, WORKSPACE_ROOT, admittedFixtureFlags);
+        const results = controlledUntil
+          ? await (require('./runners/qualification-transport') as typeof import('./runners/qualification-transport')).withControlledTarget(args.baseUrl!,controlledUntil,execute)
+          : await execute();
         const failedCases = failedRunnerCases(results);
         if (failedCases.length > 0) {
           runnersFailed++;

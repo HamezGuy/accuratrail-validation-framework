@@ -59,6 +59,13 @@ Module._load = function (request, parent, isMain) {
       const sharedTypesCheckout = process.env.QUALIFICATION_CLI_TEST_SHARED_TYPES_CHECKOUT;
       return {
         ...real,
+        ...(scenario.startsWith('controlled-') ? {
+          async observeTargetVersion(selected, url) {
+            const release=Object.fromEntries(Object.entries(selected.components).map(([key,c])=>[key,c.identity ?? 'none']));
+            return real.observeTargetVersion({...selected,framework:{...selected.framework,...real.frameworkCommit(process.env.QUALIFICATION_CLI_TEST_FRAMEWORK_CHECKOUT)}},
+              url,async()=>Response.json({release}));
+          },
+        } : {}),
         ...(apiCheckout ? { workspaceApiCheckout: () => apiCheckout } : {}),
         ...(sharedTypesCheckout ? {
           releaseIdentityFromInputs(inputs, options) {
@@ -90,7 +97,18 @@ Module._load = function (request, parent, isMain) {
       };
     }
     // The evidence module recovers what a runner journaled (IR-166) into the package or scratch folder.
-    if (request === './runners/evidence-capture') return originalLoad.call(this, request, parent, isMain);
+    if (request === './runners/evidence-capture' || request === './runners/qualification-transport') return originalLoad.call(this, request, parent, isMain);
+    if (request === './runners/controlled-qualification-cli') {
+      const real=originalLoad.call(this,request,parent,isMain);
+      return {admitRetainedRun:(pkg,release,options)=>real.admitRetainedRun(pkg,release,options,origin=>({
+        async approve(project,authHash,planHash) {
+          if (scenario!=='controlled-approved' || origin!=='https://tmf.fixture.invalid' || authHash!==process.env.QUALIFICATION_CLI_TEST_AUTH_HASH
+              || planHash!==process.env.QUALIFICATION_CLI_TEST_PLAN_HASH) throw Error('Test authority refused controlled run');
+          return {decisionId:'fixture-environment-grant',planDecisionId:'fixture-approved-plan'};
+        },
+        async readMarker() { return require('node:fs').readFileSync(process.env.QUALIFICATION_CLI_TEST_MARKER); },
+      }))};
+    }
     if (request.startsWith('./runners/')) {
       if (request === './runners/benchmark-evidence') return {
         async importP13BenchmarkEvidence(_outputDir, options) {

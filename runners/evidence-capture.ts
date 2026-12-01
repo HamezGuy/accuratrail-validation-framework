@@ -1,3 +1,4 @@
+import { qualificationFetch } from './qualification-transport';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'node:crypto';
@@ -650,7 +651,7 @@ export async function captureApiCall(opts: CaptureOptions): Promise<EvidenceResu
     } else if (opts.body !== undefined && opts.method !== 'GET' && opts.method !== 'HEAD') {
       fetchOpts.body = JSON.stringify(opts.body);
     }
-    const response = await fetch(fullUrl, fetchOpts);
+    const response = await qualificationFetch(fullUrl, fetchOpts);
     durationMs = Date.now() - startTime;
     responseStatus = response.status;
 
