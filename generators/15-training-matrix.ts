@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import { isTrainingInspectionPackage } from '@accura-trial/shared-types/training-inspection';
+import { trainingAssessmentScore } from '@accura-trial/shared-types/training-assessment';
 import { canonicalJson, isRecord, strictObject } from '../runners/evidence-capture';
 import { e6r3 } from '../config/regulatory-scope';
 import {
@@ -50,7 +51,8 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
 const digest = (value: unknown): string => sha(canonicalJson(value, 'training evidence'));
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 const nonblank = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
-const instant = (value: unknown): number => typeof value === 'string' && /(?:Z|[+-]\d\d(?::?\d\d)?)$/i.test(value) ? Date.parse(value) : NaN;
+const instant = (value: unknown): number => typeof value === 'string'
+  && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d\d(?::?\d\d)?)$/i.test(value) ? Date.parse(value) : NaN;
 const hash = (value: unknown): boolean => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const uuid = (value: unknown): boolean => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 function assertEvidence(valid: unknown, reason: string): asserts valid {
@@ -58,11 +60,12 @@ function assertEvidence(valid: unknown, reason: string): asserts valid {
 }
 
 /** Recheck the producer's V1 hash domains. A self-consistent file still needs authenticated origin custody. */
-export function verifyTrainingInspectionEvidence(raw: string, source: string): TrainingInspectionEvidence {
+export function verifyTrainingInspectionEvidence(raw: string, source: string, now: Date = new Date()): TrainingInspectionEvidence {
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error(`${source} is not JSON.`); }
   if (isRecord(parsed) && parsed.schemaVersion === 'training-inspection-package/2') {
     assertEvidence(isTrainingInspectionPackage(parsed), `${source}: invalid segmented training inspection manifest, scope, segment census or original bytes.`);
+    assertEvidence(instant(parsed.manifest.observedAt) <= now.getTime(), 'Training inspection observation is in the future.');
     const tables = new Map<string, InspectionTable>();
     for (const segment of parsed.segments) {
       const table = tables.get(segment.table) ?? {table: segment.table, count: 0, rows: []};
@@ -81,7 +84,7 @@ export function verifyTrainingInspectionEvidence(raw: string, source: string): T
   assertEvidence(evidence.schemaVersion === 'training-inspection-evidence/1' && evidence.complete === true
     && envelope.consistency === 'training-snapshot-with-separate-native-observations'
     && typeof envelope.nonce === 'string' && /^[a-f0-9]{32}$/.test(envelope.nonce)
-    && positive(evidence.nativeStudyId) && positive(envelope.actorUserId) && capturedAt <= observedAt
+    && positive(evidence.nativeStudyId) && positive(envelope.actorUserId) && capturedAt <= observedAt && observedAt <= now.getTime()
     && hash(evidence.authorityHash) && hash(evidence.evidenceHash), source + summary);
   const ids = envelope.studyIds;
   assertEvidence(Array.isArray(ids) && ids.length > 0 && ids.length <= 500 && ids.every(positive)
@@ -157,8 +160,9 @@ function consistentGrades(receipt: Row, result: Row): boolean {
     if (grade.correct !== matched) return false;
     if (matched) correct++;
   }
+  const score = receipt.grader === 'exact-option-set/2' ? trainingAssessmentScore(correct,ids.size) : Math.round(correct / ids.size * 100);
   return [...answers.keys()].every(id => ids.has(id)) && result.correctAnswers === correct
-    && result.totalQuestions === ids.size && result.score === Math.round(correct / ids.size * 100)
+    && result.totalQuestions === ids.size && result.score === score
     && receipt.requestHash === digest({schemaVersion: 'training-quiz-request/1', userId: receipt.actorUserId,
       courseId: receipt.courseId, contentRevision: receipt.contentRevision, recordId: receipt.recordId, cycleId: receipt.cycleId,
       requestId: receipt.requestId, answers: [...answers].sort(([a], [b]) => a - b).map(([questionId, selectedOptions]) => ({questionId, selectedOptions}))});
@@ -204,7 +208,7 @@ function assessmentStatus(obligation: Row, course: Row, record: Row | undefined,
   const result = receipt.result;
   if (event.record_id !== record.id || event.user_id !== obligation.user_id || event.course_id !== course.id
     || event.assessment_cycle_id !== ref.cycleId || receiptHash !== ref.hash || digest(receipt) !== receiptHash
-    || receipt.schemaVersion !== 'training-assessment/1' || receipt.grader !== 'exact-option-set/1'
+    || receipt.schemaVersion !== 'training-assessment/1' || !['exact-option-set/1','exact-option-set/2'].includes(String(receipt.grader))
     || !uuid(receipt.requestId) || event.request_key !== receipt.requestId || !hash(receipt.requestHash) || event.request_hash !== receipt.requestHash
     || !hash(receipt.contentHash) || !hash(receipt.authorityFingerprint) || !(instant(receipt.startedAt) <= completed)
     || !Array.isArray(receipt.assignments) || !Array.isArray(receipt.answers) || !Array.isArray(receipt.grades)
@@ -324,6 +328,8 @@ export function generate(outputDir: string, _workspaceRoot: string, source: Trai
       ['Scopes', evidence.scopes.map(scope => `study ${scope.studyId}${scope.siteId ? ` site ${scope.siteId}` : ''}`).join('; ')],
       ['Captured at', evidence.capturedAt],
       ['Observed at', evidence.observedAt],
+      ['Capture age at report generation (hours)', ((Date.now()-instant(evidence.capturedAt))/3600000).toFixed(2)],
+      ['Observation lag after capture (seconds)', String((instant(evidence.observedAt)-instant(evidence.capturedAt))/1000)],
       ['Authority hash', evidence.authorityHash],
       ['Evidence hash (training module)', evidence.evidenceHash],
       ...(evidence.manifestHash ? [['Segment manifest hash (training module)', evidence.manifestHash]] : []),

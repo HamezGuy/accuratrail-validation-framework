@@ -270,6 +270,37 @@ test('segmented native inspection evidence retains its manifest and refuses miss
   }
 });
 
+test('capture cutoff cannot exceed the review clock and an overdue newer assignment never inherits the expired former completion',t=>{
+  const source=capture();
+  assert.throws(()=>verifyTrainingInspectionEvidence(JSON.stringify(source),'fixture',new Date('2026-10-21T09:59:00Z')),/complete/);
+  const stores=trainingStores(),r=stores.acc_training_records[0];
+  r.content_revision=3; r.course_version='1.0'; r.expiration_date='2026-09-01T00:00:00Z';
+  const dir=workspace(t);
+  generateTrainingMatrix(dir,dir,{read:()=>JSON.stringify(capture(stores))});
+  const matrix=fs.readFileSync(path.join(dir,'15-training-matrix.md'),'utf8');
+  assert.match(matrix,/Learner record for another revision \| Past due time, no qualifying record/);
+  assert.match(matrix,/Observation lag after capture/);
+});
+
+test('retained grader version determines the 23-of-40 rounding boundary',t=>{
+  const dir=workspace(t);
+  for (const [grader,score,consistent] of [['exact-option-set/1',57,true],['exact-option-set/1',58,false],
+    ['exact-option-set/2',58,true],['exact-option-set/2',57,false]] as const) {
+    const stores=trainingStores(),event=stores.acc_training_record_history[0],record=stores.acc_training_records[0];
+    const {hash:_,...receipt}=event.assessment as FixtureRow;
+    const grades=Array.from({length:40},(_,i)=>({questionId:i+1,selectedOptions:[i<23?0:1],correctOptions:[0],correct:i<23}));
+    const answers=grades.map(({questionId,selectedOptions})=>({questionId,selectedOptions}));
+    receipt.grader=grader; receipt.grades=grades; receipt.answers=answers;
+    receipt.requestHash=event.request_hash=fixtureDigest({schemaVersion:'training-quiz-request/1',userId:receipt.actorUserId,courseId:receipt.courseId,
+      contentRevision:receipt.contentRevision,recordId:receipt.recordId,cycleId:receipt.cycleId,requestId:receipt.requestId,answers});
+    Object.assign(receipt.result as FixtureRow,{correctAnswers:23,totalQuestions:40,score});
+    record.score=score; stores.acc_training_courses[0].passing_score=50;
+    const hash=fixtureDigest(receipt); event.assessment={...receipt,hash}; (record.assessment_receipt as FixtureRow).hash=hash;
+    generateTrainingMatrix(dir,dir,{read:()=>JSON.stringify(capture(stores))});
+    assert.equal(fs.readFileSync(path.join(dir,'15-training-matrix.md'),'utf8').includes('| Pass and independent verification recorded |'),consistent);
+  }
+});
+
 test('the tests-live mapping is read into the traceability matrix and names existing scripts', t => {
   const directory = workspace(t);
   const testsLive = resolveTestsLiveRoot(defaultWorkspaceRoot());
