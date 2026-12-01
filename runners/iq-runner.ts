@@ -25,7 +25,7 @@ import {
   CORE_API_SERVICE, TARGET_CONFIGURATION_CONTRACT,
   type ConfigurationMismatch, type DeclaredConfiguration, type FlagValue, type SourceEnvironment, type TargetConfigurationFlag,
 } from './target-configuration';
-import { checkoutState, currentReleaseIdentity, type CheckoutState, type ReleaseComponent } from './release-identity';
+import { checkoutState, currentReleaseIdentity, observedComponentTuple, type CheckoutState, type ReleaseComponent } from './release-identity';
 import {
   declaredDependency, errorText, readVendoredArchive, safeParseJson, sha256, VENDORED_SELECTOR,
 } from './vendored-archive';
@@ -1042,6 +1042,12 @@ export async function run(
     journal(results.slice(before));
   }
   const apiChecksFrom = results.length;
+  const release = currentReleaseIdentity(), observed = release?.target;
+  const comparison = observed?.url === baseUrl.replace(/\/$/,'') + '/health' ? observedComponentTuple(release) : 'missing';
+  results.push({testCaseId:'IQ-036',timestamp:observed?.observedAt ?? ts(),endpoint:'/health',method:'CONTRACT',
+    responseStatus:comparison === 'missing' ? 0 : comparison === 'matched' ? 200 : 409, responseBody:observed?.release ?? null,
+    passed:comparison === 'matched', ...(comparison === 'matched' ? {} : {outcomeCode:comparison === 'missing' ? 'DEPLOYMENT_IDENTITY_UNOBSERVED' : 'DEPLOYMENT_IDENTITY_CONFLICT'}),
+    notes:'Compare the selected API, web, core and training identities with the same target health read. Build receipts and listener and configuration readbacks require controlled review.'});
 
   // --- API-based checks ---
 

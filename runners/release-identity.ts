@@ -386,6 +386,21 @@ export async function observeTargetVersion(
 
 let current: ReleaseIdentity | undefined;
 
+/** Compare every declared component with its target's retained /health observation, including explicit non-deployment. */
+export function observedComponentTuple(identity?: ReleaseIdentity | null): 'matched' | 'missing' | 'conflict' {
+  const observed = identity?.target;
+  if (!identity || identity.contract !== RELEASE_CONTRACT_V2 || !observed || observed.error || observed.status < 200 || observed.status >= 300
+    || !Number.isFinite(Date.parse(observed.observedAt))) return 'missing';
+  let missing = false;
+  for (const name of releaseComponentNames(identity)) {
+    const reported = observed.release?.[name];
+    if (reported === undefined) { missing = true; continue; }
+    try { if (parseReleaseComponent(name,reported).identity !== releaseComponent(identity,name)?.identity) return 'conflict'; }
+    catch { return 'conflict'; }
+  }
+  return missing ? 'missing' : 'matched';
+}
+
 /** Set once by the CLI before any live runner; saveEvidence stamps it. */
 export function setReleaseIdentity(identity: ReleaseIdentity | undefined): void {
   current = identity;

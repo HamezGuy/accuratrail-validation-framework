@@ -30,13 +30,15 @@ test('the system description names the ECS Fargate and RDS PostgreSQL 14 deploym
   assert.equal(SYSTEM_INFO.architecture.database.version, '14');
   assert.equal(SYSTEM_INFO.environments.production.databaseHost, 'AWS RDS PostgreSQL 14 (accuratrials-hipaa-db)');
   assert.equal(SYSTEM_INFO.environments.staging.databaseHost, 'not documented');
-  assert.equal(SYSTEM_INFO.infrastructure.hosting,
-    'AWS ECS Fargate in us-east-2 (API, core and training services); frontend on Vercel per EDCProjectCompliant/vercel.json');
+  assert.match(SYSTEM_INFO.infrastructure.hosting, /November 2026.*S3 behind CloudFront.*removed from public routing/);
   assert.equal(SYSTEM_INFO.infrastructure.containerization, 'Docker images on ECS');
   assert.equal(SYSTEM_INFO.architecture.aiPipeline.name, 'Intelligence Layer (separate system; see the platform inventory)');
   assert.match(SYSTEM_INFO.intendedUse, /TA3 platform trial uses/);
   const documents = generateAllDocuments(temporaryDirectory(t, 'accura-description-'));
-  for (const [name, content] of documents) assert.doesNotMatch(content, RETIRED_DESCRIPTION, name);
+  for (const [name, content] of documents) {
+    assert.doesNotMatch(content, RETIRED_DESCRIPTION, name);
+    assert.doesNotMatch(content, /frontend on Vercel|Frontend \(Vercel CDN\)|API, core and training services/i, name);
+  }
   assert.match(documents.get('01-applicability-assessment.md')!, /\| Production \| https:\/\/api\.accuratrials\.com \| https:\/\/app\.accuratrials\.com \| AWS RDS PostgreSQL 14 \(accuratrials-hipaa-db\) \|/);
   assert.match(documents.get('07-iq-protocol.md')!, /### IQ-009: PostgreSQL version is 14\n/);
   assert.match(documents.get('21-design-specification.md')!, /\| Database \| AWS RDS PostgreSQL 14 \| Instance accuratrials-hipaa-db \|/);
@@ -174,7 +176,7 @@ test('the validation plan has QA approve in the eTMF; the records state the vers
 test('the regulatory map names the ALB, not Nginx, and its IQ appendix rows are the cases that cite each section', t => {
   const map = generateAllDocuments(temporaryDirectory(t, 'accura-map-')).get('18-regulatory-requirements-map.md')!;
   assert.doesNotMatch(map, /Nginx/);
-  assert.match(map, /Infrastructure \(AWS ALB accuratrials-alb for the API; Vercel for the frontend\)/);
+  assert.match(map, /AWS API load balancer and frontend CloudFront distribution/);
   // The sections a protocol entry cites, from its cfr text ("§11.10(c) — Protection of records; HIPAA §164.312(e)(1)").
   const sectionsOf = (cfr: string) => cfr.split(';').map(part => part.replace(/ — .*$/, '').replace(/ Validation$/, '').trim());
   const cited = (section: string) => iqProtocolCases().filter(entry => sectionsOf(entry.cfr).includes(section)).map(entry => entry.id);

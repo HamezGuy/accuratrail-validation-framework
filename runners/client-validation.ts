@@ -6,7 +6,7 @@ import { PART11_MAPPINGS } from '../generators/helpers/compliance-mapping';
 import { VALIDATION_PACKAGE_REQUIREMENT } from '../generators/helpers/tmf-filing';
 import { canonicalJson, isRecord, requireEvidenceResults, strictObject } from './evidence-capture';
 import { verifyPackage, type PackageVerification } from './evidence-package';
-import { SHA256_HEX, releaseStamp } from './release-identity';
+import { SHA256_HEX, observedComponentTuple, releaseStamp } from './release-identity';
 
 /** The integrity verifier and original bytes must address the same retained master. */
 export interface MasterReader {
@@ -32,17 +32,25 @@ export function verifiedMaster(reader: MasterReader, directory: string) {
 export const EDITION_TYPES = ['prospect-overview', 'supplier-qualification', 'sponsor-supplement'] as const;
 const supplierOriginals = ['intended-use-and-approved-plan','risk-acceptance-and-traceability','executed-iq-oq-pq',
   'operational-controls-and-restore','training-population-and-qualification','deviations-and-release-disposition',
-  'signature-configuration-and-independent-qa'] as const;
+  'signature-configuration-and-independent-qa','effective-deployment-and-training-controls'] as const;
 const sponsorOriginals = ['study-configuration-and-uat','site-delegation-and-training','interface-reconciliation-and-cutover','post-closure-access'] as const;
 const originalIds = [...supplierOriginals,...sponsorOriginals];
 type OriginalId = typeof originalIds[number];
+const deployPins = ['parentManifestSha256','releaseIdentityHash','configurationSha256','apiImageSha256','webAssetSha256','buildReceiptSha256',
+  'routeObservationSha256','configurationObservationSha256','waiverObservationSha256','importPolicySha256'] as const;
+type DeploymentReadback = Record<typeof deployPins[number],string> & {
+  contract:'validation-effective-deployment/1'; observedAt:string; reviewDueAt:string;
+  trainingRoute:'native-edc-proxy'|'direct-training-service'|'disabled';
+  clinicalDuty:'enforced'|'waived'|'mixed'|'procedure'; importedStudyDuty:'enforced'|'exempt'|'mixed'|'procedure';
+};
 export interface CopySelection {
   editionId: string; recipientId: string; preparedAt: string; reviewDueAt: string;
   audience: typeof EDITION_TYPES[number]; predecessorSha256: string | null;
   controlledOriginals?: Partial<Record<OriginalId,string>>;
+  deployment?: DeploymentReadback;
 }
 export function parseSelection(raw: unknown): CopySelection {
-  const v = strictObject(raw, 'Copy selection', ['editionId','recipientId','preparedAt','reviewDueAt','audience','predecessorSha256'], ['controlledOriginals']);
+  const v = strictObject(raw, 'Copy selection', ['editionId','recipientId','preparedAt','reviewDueAt','audience','predecessorSha256'], ['controlledOriginals','deployment']);
   requireFact(typeof v.editionId === 'string' && uuid.test(v.editionId) && typeof v.recipientId === 'string' && uuid.test(v.recipientId)
     && instant(v.preparedAt) && instant(v.reviewDueAt) && v.preparedAt < v.reviewDueAt
     && EDITION_TYPES.some(t => t === v.audience) && (v.predecessorSha256 === null || typeof v.predecessorSha256 === 'string'
@@ -50,6 +58,14 @@ export function parseSelection(raw: unknown): CopySelection {
   if (v.controlledOriginals !== undefined) {
     const pins = strictObject(v.controlledOriginals, 'Controlled original pins', [], originalIds);
     requireFact(Object.values(pins).every(value => typeof value === 'string' && SHA256_HEX.test(value)), 'Invalid controlled original digest.');
+  }
+  if (v.deployment !== undefined) {
+    const d = strictObject(v.deployment,'Deployment readback',['contract','observedAt','reviewDueAt','trainingRoute','clinicalDuty','importedStudyDuty',...deployPins]);
+    requireFact(d.contract === 'validation-effective-deployment/1' && deployPins.every(key => typeof d[key] === 'string' && SHA256_HEX.test(d[key] as string))
+      && instant(d.observedAt) && instant(d.reviewDueAt) && d.observedAt <= v.preparedAt && v.preparedAt < d.reviewDueAt
+      && ['native-edc-proxy','direct-training-service','disabled'].includes(String(d.trainingRoute)) && ['enforced','waived','mixed','procedure'].includes(String(d.clinicalDuty))
+      && ['enforced','exempt','mixed','procedure'].includes(String(d.importedStudyDuty)) && isRecord(v.controlledOriginals)
+      && v.controlledOriginals['effective-deployment-and-training-controls'] === sha256(documentBytes(d)), 'Invalid, stale or unbound deployment readback.');
   }
   return v as unknown as CopySelection;
 }
@@ -72,6 +88,12 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
   const {manifest, manifestSha256, runOfRecord} = verifiedMaster(reader, directory);
   requireFact(copy.preparedAt >= new Date(manifest.sealedAt).toISOString(), 'Edition predates its sealed parent.');
   const release = manifest.releaseUnderTest;
+  if (copy.deployment) {
+    requireFact(copy.deployment.parentManifestSha256 === manifestSha256 && copy.deployment.releaseIdentityHash === release?.identityHash
+      && copy.deployment.configurationSha256 === manifest.configurationUnderTest?.sha256, 'Deployment readback addresses another package, release or configuration.');
+    if (release?.components.api.kind === 'image-id') requireFact(release.components.api.identity === 'sha256:' + copy.deployment.apiImageSha256,
+      'Deployed API image contradicts the release identity.');
+  }
   const exampleId = trace.testCaseIds[0];
   const samples: { runnerOutcome: 'passed'|'failed'|'pending'; originalRecordSha256: string }[] = [];
   const qualification = manifest.categories.map(category => {
@@ -98,6 +120,11 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
   if (!manifest.executed) holds.push('No qualification executed');
   if (!release || !manifest.target?.observedAt || !manifest.executor || !runOfRecord) holds.push('Release execution provenance incomplete');
   if (!manifest.configurationUnderTest || manifest.configurationUnderTest.mismatches.length) holds.push('Target configuration unconfirmed');
+  if (!copy.deployment) holds.push('Build receipts, listener route, effective configuration, duty waivers and imported-study exemptions remain unconfirmed.');
+  else {
+    if (copy.deployment.trainingRoute !== 'native-edc-proxy') holds.push('The selected training route does not establish native proxy controls.');
+    if (copy.deployment.clinicalDuty !== 'enforced' || copy.deployment.importedStudyDuty !== 'enforced') holds.push('Universal clinical duty enforcement cannot be concluded for this scope. Review the controlled waivers, import exemptions and procedures.');
+  }
   const inventory = manifest.configurationUnderTest?.flags.INSPECTION_COPY_TA3_INVENTORY;
   holds.push(inventory === false ? 'W-1 inspection inventory declared disabled. QA confirms the scope exclusion.'
     : 'W-1 inspection inventory requires its release-bound suite 18 case and original-row evidence.');
@@ -154,6 +181,10 @@ function one(rows: unknown, predicate: (row: Record<string, unknown>) => boolean
   return matches[0];
 }
 const nonempty = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
+function verifiedOriginal(census: Record<string,unknown>, hash: string): void {
+  requireFact(Array.isArray(census.originalChecks) && census.originalChecks.some(r => isRecord(r) && nonempty(r.documentId)
+    && r.contentHash === hash && r.valid === true), 'Independent original-byte check is missing for a cited proof.');
+}
 function signedAssignment(census: Record<string, unknown>, requirement: string, expectedHash: string) {
   const slot = one(census.requirements, r => r.requirementId === requirement, 'Missing or ambiguous policy requirement.');
   const binding = slot.binding;
@@ -190,8 +221,9 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
     'eTMF readback does not match the selected project and policy.');
   if (selection.audience !== 'prospect-overview') {
     const {manifest,runOfRecord} = verifiedMaster(master,directory);
-    requireFact(!manifest.synthetic && manifest.executed && runOfRecord && manifest.executor && manifest.releaseUnderTest
-      && manifest.target?.observedAt && manifest.configurationUnderTest, 'Release and study dossiers require a selected run of record.');
+    requireFact(!manifest.synthetic && manifest.executed && runOfRecord && manifest.executor && observedComponentTuple(manifest.releaseUnderTest) === 'matched'
+      && manifest.target?.observedAt && manifest.configurationUnderTest && !manifest.configurationUnderTest.mismatches.length, 'Release and study dossiers require a selected run of record.');
+    requireFact(selection.deployment && (delivered !== undefined || now.toISOString() < selection.deployment.reviewDueAt), 'A current controlled deployment and training policy readback is required.');
   }
   const required = selection.audience === 'prospect-overview' ? [] : selection.audience === 'supplier-qualification' ? supplierOriginals : originalIds;
   for (const id of required) requireFact(selection.controlledOriginals?.[id], 'Missing controlled original for ' + id + '.');
@@ -202,6 +234,11 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
     requireFact(approval.reviewedAt <= editionApproval.reviewedAt, 'Controlled original was approved after the edition.');
     return {id, sha256: hash, approval};
   });
+  if (selection.deployment) {
+    for (const key of ['buildReceiptSha256','routeObservationSha256','configurationObservationSha256','waiverObservationSha256','importPolicySha256'] as const) {
+      verifiedOriginal(census,selection.deployment[key]);
+    }
+  }
   requireFact(parentApproval.decisionId !== editionApproval.decisionId && parentApproval.reviewedAt <= editionApproval.reviewedAt
     && editionApproval.reviewedAt >= selection.preparedAt && editionApproval.reviewedAt <= now.toISOString(), 'Filing approval chronology conflicts with this edition.');
   let deliveryProof: {receiptSha256: string; deliveredAt: string; approval: ReturnType<typeof signedAssignment>} | null = null;
@@ -210,8 +247,10 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
     requireFact(entry.contract === 'validation-delivery-record/1' && entry.editionId === selection.editionId && entry.recipientId === selection.recipientId
       && entry.copySha256 === checked.sha256 && entry.parentManifestSha256 === checked.copy.parent.manifestSha256 && instant(entry.deliveredAt)
       && editionApproval.reviewedAt <= entry.deliveredAt && entry.deliveredAt <= now.toISOString() && entry.deliveredAt < selection.reviewDueAt
+      && (!selection.deployment || entry.deliveredAt < selection.deployment.reviewDueAt)
       && typeof entry.deliveryEvidenceSha256 === 'string' && SHA256_HEX.test(entry.deliveryEvidenceSha256), 'Delivery record conflicts with the authorized edition.');
     const receiptSha256 = sha256(documentBytes(entry));
+    verifiedOriginal(census,entry.deliveryEvidenceSha256);
     const approval = signedAssignment(census, 'validation-recipient-delivery', receiptSha256);
     requireFact(entry.deliveredAt <= approval.reviewedAt && approval.reviewedAt <= now.toISOString(), 'Delivery attestation chronology is inconsistent.');
     deliveryProof = {receiptSha256, deliveredAt: entry.deliveredAt, approval};

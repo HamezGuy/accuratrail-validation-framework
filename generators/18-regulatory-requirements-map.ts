@@ -19,15 +19,14 @@ import {
 const DOC_DATE = SYSTEM_INFO.buildDate;
 
 /** Where TLS ends in production: the load balancer of libreclinicaapi production-deployment/DEPLOY_ECS.md:3, :16
- * in front of the ECS API service, and Vercel for the frontend. No Nginx is part of the documented deployment. */
-const TLS_TERMINATION = 'Infrastructure (AWS ALB accuratrials-alb for the API; Vercel for the frontend)';
-/** The API sets HSTS and the other security headers itself (helmet, libreclinicaapi src/app.ts); Vercel serves the frontend. */
-const HSTS_SOURCE = 'API Helmet middleware (libreclinicaapi src/app.ts); Vercel for the frontend';
+ * in front of the ECS API service. The November 2026 web release records S3 and CloudFront. */
+const TLS_TERMINATION = 'Recorded infrastructure includes the AWS API load balancer and frontend CloudFront distribution. Verify TLS at the selected endpoints.';
+const HSTS_SOURCE = 'API Helmet middleware (libreclinicaapi src/app.ts). Observe response headers on the selected API and frontend.';
 
 /** The IQ appendix rows (Appendix B): each regulatory section with the IQ cases whose protocol entry
  * (generators/07-iq-protocol.ts) cites it, so the rows match the cases. */
 export const IQ_APPENDIX_ROWS: ReadonlyArray<readonly [string, string, string]> = [
-  ['IQ-001, IQ-002, IQ-004, IQ-007, IQ-009, IQ-010, IQ-015, IQ-017, IQ-021, IQ-023, IQ-025, IQ-029, IQ-033, IQ-034, IQ-035', '§11.10(a)',
+  ['IQ-001, IQ-002, IQ-004, IQ-007, IQ-009, IQ-010, IQ-015, IQ-017, IQ-021, IQ-023, IQ-025, IQ-029, IQ-033, IQ-034, IQ-035, IQ-036', '§11.10(a)',
     'Release version, API health, runtime and dependencies, database version and access, data locks, referential integrity, rate limiting, '
     + 'environment settings, error handling, segregation from production, configuration under test, production settings and vendored receipts'],
   ['IQ-019', '§11.10(c)', 'HTTPS and TLS on the target under test'],

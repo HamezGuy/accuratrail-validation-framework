@@ -37,7 +37,7 @@ export const IQ_SOURCE_BINDING_STATEMENT = `**Source binding:** every file syste
   + 'fails with SOURCE_NOT_RELEASE_UNDER_TEST; any file or folder of the checkout the case reads (each one its record lists) that '
   + 'has uncommitted or untracked changes fails it with SOURCE_FILE_MODIFIED; when the release is a container image ID, '
   + 'the case states that its binding is unverified, since a checkout cannot be compared with an image. A check group that fails '
-  + 'before recording its cases records each of them not executed (IQ_CHECK_ERROR), so every case from IQ-001 to IQ-035 has a result.';
+  + 'before recording its cases records each of them not executed (IQ_CHECK_ERROR), so every case from IQ-001 to IQ-036 has a result.';
 const DOC_ID = `IQ-${YEAR}-001`;
 
 function softwareInstallationCases(): IqTestCase[] {
@@ -576,6 +576,15 @@ function configurationUnderTestCases(): IqTestCase[] {
       ],
       expectedResult: 'Every vendored archive has a matching receipt and is the one the lockfile installed. An archive without a receipt fails the case.',
       evidence: 'See evidence/iq/IQ-035.json',
+    },
+    {
+      id:'IQ-036', title:'Selected release matches observed deployment components',
+      requirement:'The selected API, frontend, optional Java core and training service identities agree with a current target observation.',
+      cfr:'§11.10(a) Validation',
+      steps:['Read the selected target /health release tuple, including an explicit undeployed identity for a retired service.',
+        'Compare the four identities with the selected release. Record missing information or contradictions as an open case.'],
+      expectedResult:'All four component identities match. QA separately examines authoritative deployment digests, listener routing and effective waiver settings.',
+      evidence:'See evidence/iq/IQ-036.json and the retained release identity.',
     },
   ];
 }

@@ -6,7 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { loadEvidence, saveEvidence, type EvidenceResult } from '../runners/evidence-capture';
 import {
-  contractBuildRows, frameworkCommit, frameworkSharedTypes, frameworkState, isReleaseStamp, observeTargetVersion, parseReleaseComponent,
+  contractBuildRows, frameworkCommit, frameworkSharedTypes, frameworkState, isReleaseStamp, observedComponentTuple, observeTargetVersion, parseReleaseComponent,
   releaseIdentityFromInputs, releaseIndexCells, releaseIndexSections, releaseStamp, releaseSummary, requireInstalledSharedTypes, requireTrainingRelease,
   setReleaseIdentity, NO_RECEIPT, RELEASE_CONTRACT_V2, type ReleaseIdentity,
 } from '../runners/release-identity';
@@ -15,6 +15,17 @@ import { commitCheckout, temporaryCheckout, temporaryDirectory } from './generat
 
 const API = '1'.repeat(40), UI = '2'.repeat(40), CORE = `sha256:${'3'.repeat(64)}`;
 const TRAINING = '4'.repeat(40);
+test('IQ-036 requires the observed tuple and explicit retirement at the selected target', async () => {
+  const release = {api:API,ui:UI,core:'none',training:TRAINING};
+  const selected = releaseIdentityFromInputs(release);
+  assert.equal(observedComponentTuple(selected),'missing');
+  const observed = await observeTargetVersion(selected,'https://fixture.invalid',async()=>Response.json({release}));
+  assert.equal(observedComponentTuple(observed),'matched');
+  const target = observed.target!;
+  assert.equal(observedComponentTuple({...observed,target:{...target,release:{api:API,ui:UI,training:TRAINING}}}),'missing');
+  assert.equal(observedComponentTuple({...observed,target:{...target,release:{...release,core:CORE}}}),'conflict');
+  assert.equal(observedComponentTuple({...observed,target:{...target,status:503}}),'missing');
+});
 /** The version 1 identity hash of API, UI and CORE, computed by the framework before version 2 existed (9e80dfe). */
 const V1_HASH = '31f32e0777883bc2a414e47b1e529c0842311b6cc14f9402e991b1a11da0f2f7';
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');

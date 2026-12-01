@@ -207,8 +207,8 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += markdownTable(
     ['Service Provider', 'Service', 'ePHI Access', 'BAA Status'],
     [
-      ['Amazon Web Services (AWS)', 'Cloud hosting: ECS Fargate (API, core and training services) and RDS PostgreSQL (database) in us-east-2', 'Stores and processes ePHI', 'Required — AWS HIPAA BAA available'],
-      ['Vercel', 'Frontend hosting and CDN', 'No direct ePHI access (SPA serves static assets; all data via API)', 'Evaluate — may not be required if no ePHI transits Vercel'],
+      ['Amazon Web Services (AWS)', 'Recorded Ohio API compute and RDS database', 'Assess the actual resources handling ePHI', 'Obtain and verify the applicable executed BAA'],
+      ['Frontend storage and CDN', 'November 2026 release record names S3 and CloudFront', 'Verify the selected distribution, logs and data flows', 'Review under the applicable supplier agreement'],
       ['GitHub', 'Source code repository and CI/CD', 'No ePHI in source code (data is in database only)', 'Not required — no ePHI access'],
     ],
   );

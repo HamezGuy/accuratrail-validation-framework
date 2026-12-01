@@ -1,6 +1,6 @@
 import { canonicalJson, strictObject } from './evidence-capture';
 import { documentBytes, retainedMaster, sha256, verifiedMaster, type MasterReader } from './client-validation';
-import { SHA256_HEX, releaseComponentNames } from './release-identity';
+import { SHA256_HEX, observedComponentTuple } from './release-identity';
 import { TARGET_CONFIGURATION_FLAG_NAMES } from './target-configuration';
 
 const dependencies = {
@@ -36,10 +36,7 @@ function state(directory: string, baseline: unknown, reader: MasterReader) {
     && framework?.installed.manifestSha256 && framework.installed.manifestSha256 === framework.receiptManifestSha256;
   const compute = (v: unknown) => sha256(canonicalJson(v, 'impact identity'));
   const pins: Record<string,string|null> = baseline === undefined ? {} : parseBaseline(baseline,manifestSha256);
-  const observed = release?.target;
-  const installed = release && observed && observed.status >= 200 && observed.status < 300 && releaseComponentNames(release)
-    .every(name => observed.release?.[name] === (release.components as Record<string,{identity:string}>)[name].identity);
-  pins.binary = release && runOfRecord && installed ? release.identityHash : null;
+  pins.binary = release && runOfRecord && observedComponentTuple(release) === 'matched' ? release.identityHash : null;
   pins.contract = intact && packages?.status === 'resolved' ? compute([packages.interop.archiveSha256,packages.sharedTypes.archiveSha256,framework?.archiveSha256]) : null;
   pins.flags = config && !config.mismatches.length && TARGET_CONFIGURATION_FLAG_NAMES.every(flag => config.flags[flag] !== undefined)
     ? compute(config.flags) : null;

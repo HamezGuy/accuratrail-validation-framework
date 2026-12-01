@@ -121,7 +121,7 @@ test('persisted markings survive reopening a complete run and explain its releas
     const checklist = readChecklist(dir);
     const iq = gate(checklist, 'IQ passed');
     assert.equal(status(checklist, 'IQ passed'), expected);
-    assert.match(iq, /35 of 35 required runner cases passed/);
+    assert.match(iq, /36 of 36 required runner cases passed/);
     assert.equal(iq.includes(DEVELOPMENT_RUN_NOTICE), !retained);
     assert.equal(iq.includes('Synthetic engineering evidence'), synthetic);
   }

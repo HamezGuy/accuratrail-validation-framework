@@ -2,13 +2,9 @@
  * System information for the validation package.
  * Edit this file before each validation run with current system details.
  *
- * The production topology is the one libreclinicaapi
- * production-deployment/DEPLOY_ECS.md:9-21 documents: ECS Fargate in us-east-2
- * running the API, core and training services, RDS PostgreSQL 14
- * (accuratrials-hipaa-db) and the /ecs/accuratrials/api log group. The frontend
- * deploys to Vercel (EDCProjectCompliant/vercel.json). The Intelligence Layer is
- * a separate system, not part of this release. The System Owner confirms this
- * description before the package is approved.
+ * Historical Ohio topology: _deploy/web-release-20261113-magic-fill-border.md
+ * and libreclinicaapi/production-deployment/hotfixes/20261125-clinical-java-retirement/README.md.
+ * The system owner supplies effective deployment, routing and configuration readbacks for each release.
  */
 
 import { ICH_E6_R3 } from './regulatory-scope';
@@ -23,7 +19,7 @@ export const SYSTEM_INFO = {
   buildDate: new Date().toISOString().split('T')[0],
 
   description:
-    'A 21 CFR Part 11-compliant Electronic Data Capture (EDC) system for clinical trials. ' +
+    'An Electronic Data Capture (EDC) system for clinical trials. ' +
     'Manages electronic Case Report Forms (eCRFs), subject enrollment, visit scheduling, ' +
     'data queries, electronic signatures, audit trails, and regulatory data exports.',
 
@@ -69,7 +65,7 @@ export const SYSTEM_INFO = {
   },
 
   infrastructure: {
-    hosting: 'AWS ECS Fargate in us-east-2 (API, core and training services); frontend on Vercel per EDCProjectCompliant/vercel.json',
+    hosting: 'Ohio deployment records from November 2026 describe the clinical API on AWS ECS Fargate and the Angular frontend on S3 behind CloudFront. The standalone Java service was removed from public routing on November 27. Verify the selected deployment and training route.',
     containerization: 'Docker images on ECS',
     ci: 'GitHub Actions',
     monitoring: 'CloudWatch log group /ecs/accuratrials/api, application-level audit logging',

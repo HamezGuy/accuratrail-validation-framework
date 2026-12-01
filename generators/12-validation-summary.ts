@@ -116,7 +116,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
 
   content += section(3, 'Out of Scope');
   content += '- Legacy LibreClinica SOAP backend (read-only integration, not modified)\n';
-  content += '- Third-party infrastructure provider qualification (AWS, Vercel — covered by vendor qualification)\n';
+  content += '- Third-party infrastructure and CDN provider qualification requires the effective supplier assessment for the selected installation.\n';
   content += '- Network infrastructure and physical security (cloud provider responsibility)\n\n';
   content += hr();
 

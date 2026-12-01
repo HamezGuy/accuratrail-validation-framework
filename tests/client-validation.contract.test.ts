@@ -7,6 +7,7 @@ import {saveEvidence,setEvidenceMarking} from '../runners/evidence-capture';
 import {checkFiling,documentBytes,httpFilings,parseSelection,prepareCopy,retainedMaster,sha256,verifyCopy,verifyPriorEdition,type CopySelection,type FilingReader,type MasterReader} from '../runners/client-validation';
 import {assessChange,CHANGE_DOMAINS} from '../runners/continuing-qualification';
 import {main} from '../scripts/client-validation';
+import {releaseIdentityFromInputs,observeTargetVersion} from '../runners/release-identity';
 import {temporaryCheckout,temporaryDirectory} from './generated-documents';
 
 const secret = 'private-fixture-only@example.invalid';
@@ -70,6 +71,7 @@ test('read-only eTMF adapter and alternate reader require the exact parent, edit
     parentManifestSha256:pkg.pin,copySha256:sha256(bytes),deliveredAt:reviewedAt,deliveryEvidenceSha256:sha256('courier receipt')};
   entries.push(proposal('validation-recipient-delivery',sha256(documentBytes(delivery))));
   const census=completeness(entries);
+  census.originalChecks.push({documentId:'delivery-proof',contentHash:delivery.deliveryEvidenceSha256,valid:true});
   const read: FilingReader={completeness:async()=>census};
   let reads=0;
   const http=httpFilings('https://fixture.invalid','fixture-token',async(url,init)=>{
@@ -120,4 +122,40 @@ test('compare sealed releases, preserve predecessor retrieval and leave missing 
   assert.notEqual(verifyPriorEdition(prev,next).successorSha256,sha256(old));
   assert.throws(()=>verifyPriorEdition(next,prev),/predecessor/);
   assert.equal(verifyCopy(old,previous.dir,selection).sha256,sha256(old));
+});
+
+test('qualified release copies bind actual observations, dated configuration, waiver and intake policy, and every controlled original', async t=>{
+  const pkg=sealed(t), verified=verifyPackage(pkg.dir), observedAt='2089-12-31T00:00:00.000Z';
+  const reported={api:'a'.repeat(40),ui:'b'.repeat(40),core:'none',training:'d'.repeat(40)};
+  const release=await observeTargetVersion(releaseIdentityFromInputs(reported),'https://edc.fixture.invalid',async()=>Response.json({release:reported}));
+  const configHash=sha256('observed-config');
+  const reader: MasterReader={...retainedMaster,verify:()=>({...verified,manifest:{...verified.manifest!,synthetic:false,
+    releaseUnderTest:release,executor:{name:'operator',osAccount:null},target:{baseUrl:'https://edc.fixture.invalid',observedAt,reportedVersion:'1'},
+    configurationUnderTest:{contract:'validation-target-configuration/1',sha256:configHash,flags:{},mismatches:[]}}})};
+  const deployment:NonNullable<CopySelection['deployment']>={contract:'validation-effective-deployment/1',parentManifestSha256:pkg.pin,releaseIdentityHash:release.identityHash,
+    configurationSha256:configHash,apiImageSha256:sha256('image'),webAssetSha256:sha256('web'),buildReceiptSha256:sha256('attestation'),
+    routeObservationSha256:sha256('listener'),configurationObservationSha256:sha256('effective-config'),waiverObservationSha256:sha256('waiver'),
+    importPolicySha256:sha256('import-policy'),observedAt,reviewDueAt:'2090-06-01T00:00:00.000Z',trainingRoute:'direct-training-service',clinicalDuty:'mixed',importedStudyDuty:'exempt'};
+  const required=['intended-use-and-approved-plan','risk-acceptance-and-traceability','executed-iq-oq-pq','operational-controls-and-restore',
+    'training-population-and-qualification','deviations-and-release-disposition','signature-configuration-and-independent-qa'];
+  const originals={...Object.fromEntries(required.map(key=>[key,sha256(key)])),'effective-deployment-and-training-controls':sha256(documentBytes(deployment))};
+  const s:CopySelection={...selection,audience:'supplier-qualification',deployment,controlledOriginals:originals};
+  const copy=prepareCopy(pkg.dir,s,reader),bytes=documentBytes(copy);
+  assert.ok(copy.limitations.some(r=>r.includes('Universal clinical duty')));
+  assert.ok(copy.limitations.some(r=>r.includes('native proxy controls')));
+  const entries=[proposal('computerised-system-validation-package',pkg.pin),proposal('validation-recipient-copy',sha256(bytes)),
+    ...Object.entries(originals).map(([key,hash])=>proposal('validation-'+key,hash))];
+  const etmf:FilingReader={completeness:async()=>{
+    const census=completeness(entries);
+    for (const key of ['buildReceiptSha256','routeObservationSha256','configurationObservationSha256','waiverObservationSha256','importPolicySha256'] as const) {
+      census.originalChecks.push({documentId:key,contentHash:deployment[key],valid:true});
+    }
+    return census;
+  }};
+  assert.equal((await checkFiling(pkg.dir,bytes,s,project,etmf,new Date(reviewedAt),reader)).originals.length,8);
+  await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date('2090-07-01T00:00:00.000Z'),reader),/current controlled/);
+  assert.throws(()=>prepareCopy(pkg.dir,{...s,deployment:{...deployment,clinicalDuty:'enforced'}},reader),/unbound/);
+  await assert.rejects(checkFiling(pkg.dir,bytes,s,project,{completeness:async()=>completeness(entries)},new Date(reviewedAt),reader),/cited proof/);
+  entries.pop();
+  await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date(reviewedAt),reader),/policy requirement/);
 });

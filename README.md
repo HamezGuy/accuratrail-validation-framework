@@ -43,7 +43,7 @@ Keep the internal recipient identity mapping in document control. For a correcte
 
 Document control follows the master filing instructions and prepares a platform policy requirement named `validation-recipient-copy` for the exact recipient file. `filing` reads the authorized project's existing completeness endpoint using the independently configured HTTPS `VALIDATION_TMF_ORIGIN` and `VALIDATION_TMF_TOKEN`. Supply a short-lived credential through the environment. The reader checks the satisfied slot, verified original bytes, current binding, distinct proposer and reviewer, and verified-session signature for the exact assignment. It reports the controlled decision references. The original master receives its own independent assignment under `computerised-system-validation-package`.
 
-For a `supplier-qualification` edition, add `controlledOriginals` to the selection, mapping each of these keys to the SHA-256 of its authorized original. The corresponding platform policy requirement is `validation-` followed by the key. All seven signed assignments must exist before the edition's approval.
+For a `supplier-qualification` edition, add `controlledOriginals` to the selection, mapping each of these keys to the SHA-256 of its authorized original. The corresponding platform policy requirement is `validation-` followed by the key. Each signed assignment must exist before the edition's approval.
 
 - `intended-use-and-approved-plan`
 - `risk-acceptance-and-traceability`
@@ -52,6 +52,9 @@ For a `supplier-qualification` edition, add `controlledOriginals` to the selecti
 - `training-population-and-qualification`
 - `deviations-and-release-disposition`
 - `signature-configuration-and-independent-qa`
+- `effective-deployment-and-training-controls`
+
+For the final key, also include the controlled record as `deployment` in the selection. Its `contract` is `validation-effective-deployment/1`. Enter the recorded UTC `observedAt` and governed `reviewDueAt`, the exact `parentManifestSha256`, `releaseIdentityHash`, `configurationSha256`, `apiImageSha256`, `webAssetSha256`, `buildReceiptSha256`, `routeObservationSha256`, `configurationObservationSha256`, `waiverObservationSha256` and `importPolicySha256` as 64 lowercase hex digits. Record the actual `trainingRoute` (`native-edc-proxy`, `direct-training-service` or `disabled`), `clinicalDuty` (`enforced`, `waived`, `mixed` or `procedure`) and `importedStudyDuty` (`enforced`, `exempt`, `mixed` or `procedure`). File and hash the canonical UTF-8 record with one trailing LF. Document control verifies the cited original bytes, collection time and applicability before QA signs.
 
 A `sponsor-supplement` also requires `study-configuration-and-uat`, `site-delegation-and-training`, `interface-reconciliation-and-cutover` and `post-closure-access` for that study. QA reviews the substance and scope of each original. The filing read checks identity, custody and recorded approval. Recipient releases require the agreed scope, selected installation and QA release decision. Operators should retain signing configuration, authorized uploader/reviewer identities and signature-independence evidence in the controlled QA record.
 
@@ -260,7 +263,7 @@ integrity) and the lockfile's integrity; the interop archive, which has no
 receipt, fails it. IQ-001 passes only when `GET /health` reports a `version`
 equal to `SYSTEM_INFO.version` (`config/system-info.ts`, the EDC API's
 `APP_VERSION` label); another or no version fails `VERSION_MISMATCH`. The IQ
-protocol has 35 cases, and the runner records a result for each: a check group
+protocol has 36 cases. IQ-036 checks the actual target-reported API, frontend, core and training identities against the selected release. Independent review covers the deployed image and assets, listener route, and effective settings. The runner records a result for each: a check group
 that throws records each of its cases not executed (`CONTRACT`,
 `IQ_CHECK_ERROR`).
 

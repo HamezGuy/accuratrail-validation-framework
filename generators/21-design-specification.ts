@@ -54,7 +54,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
       ['AI Pipeline', SYSTEM_INFO.architecture.aiPipeline.name, SYSTEM_INFO.architecture.aiPipeline.version, 'Protocol parsing (human-reviewed, not auto-applied)'],
     ],
   );
-  c += '\nData flow: Browser -> Angular SPA (Vercel) -> HTTPS REST API (AWS ECS Fargate behind an application load balancer) -> Route -> Middleware -> Controller -> Service -> PostgreSQL (AWS RDS)\n\n';
+  c += '\nThe November 2026 Ohio deployment records place the Angular assets on S3 behind CloudFront. The browser connects through the application load balancer to the native EDC API and its PostgreSQL database. Qualify the actual release routes.\n\n';
   c += hr();
 
   // Database Design
@@ -155,10 +155,11 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     ['Component', 'Platform', 'Details'],
     [
       ['Backend API', 'AWS ECS Fargate (us-east-2)', 'Docker image from ECR, service accuratrials-api-v2 behind an application load balancer'],
-      ['Core and training services', 'AWS ECS Fargate (us-east-2)', 'accuratrials-core and accuratrials-training services in the same cluster'],
-      ['Frontend', 'Vercel', `Angular ${SYSTEM_INFO.architecture.frontend.version} SPA with CDN distribution`],
+      ['Standalone Java service', 'Historical Ohio deployment', 'Public routing detached on November 27, 2026. Verify the selected release topology.'],
+      ['Training service', 'Release-specific', 'Verify active task, route through the native API and effective duty policy.'],
+      ['Frontend', 'S3 and CloudFront in the November 2026 Ohio release record', `Angular ${SYSTEM_INFO.architecture.frontend.version} SPA`],
       ['Database', 'AWS RDS PostgreSQL 14', 'Instance accuratrials-hipaa-db'],
-      ['CI/CD', 'GitHub Actions', 'Automated build, test, deploy pipelines'],
+      ['Build and deployment', 'Release-specific', 'Inspect completed CI, deployed digests and the authorized change record.'],
     ],
   );
   c += '\n';
