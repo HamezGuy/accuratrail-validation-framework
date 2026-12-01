@@ -1,0 +1,223 @@
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { caseState } from '../generators/16-release-gate-checklist';
+import { PART11_MAPPINGS } from '../generators/helpers/compliance-mapping';
+import { VALIDATION_PACKAGE_REQUIREMENT } from '../generators/helpers/tmf-filing';
+import { canonicalJson, isRecord, requireEvidenceResults, strictObject } from './evidence-capture';
+import { verifyPackage, type PackageVerification } from './evidence-package';
+import { SHA256_HEX, releaseStamp } from './release-identity';
+
+/** The integrity verifier and original bytes must address the same retained master. */
+export interface MasterReader {
+  verify(directory: string): PackageVerification;
+  read(directory: string, name: string): Buffer;
+}
+export const retainedMaster: MasterReader = { verify: verifyPackage, read: (dir, name) => fs.readFileSync(path.join(dir, name)) };
+export const sha256 = (input: Buffer | string) => createHash('sha256').update(input).digest('hex');
+export const documentBytes = (value: unknown) => Buffer.from(canonicalJson(value, 'controlled document') + '\n');
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+function requireFact(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
+function instant(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+}
+export function verifiedMaster(reader: MasterReader, directory: string) {
+  const report = reader.verify(directory);
+  requireFact(report.ok && report.manifest && report.manifestSha256 && SHA256_HEX.test(report.manifestSha256),
+    'Retained master failed original-byte verification.');
+  return { manifest: report.manifest, manifestSha256: report.manifestSha256, runOfRecord: !report.notRunOfRecord };
+}
+
+export const EDITION_TYPES = ['prospect-overview', 'supplier-qualification', 'sponsor-supplement'] as const;
+const supplierOriginals = ['intended-use-and-approved-plan','risk-acceptance-and-traceability','executed-iq-oq-pq',
+  'operational-controls-and-restore','training-population-and-qualification','deviations-and-release-disposition',
+  'signature-configuration-and-independent-qa'] as const;
+const sponsorOriginals = ['study-configuration-and-uat','site-delegation-and-training','interface-reconciliation-and-cutover','post-closure-access'] as const;
+const originalIds = [...supplierOriginals,...sponsorOriginals];
+type OriginalId = typeof originalIds[number];
+export interface CopySelection {
+  editionId: string; recipientId: string; preparedAt: string; reviewDueAt: string;
+  audience: typeof EDITION_TYPES[number]; predecessorSha256: string | null;
+  controlledOriginals?: Partial<Record<OriginalId,string>>;
+}
+export function parseSelection(raw: unknown): CopySelection {
+  const v = strictObject(raw, 'Copy selection', ['editionId','recipientId','preparedAt','reviewDueAt','audience','predecessorSha256'], ['controlledOriginals']);
+  requireFact(typeof v.editionId === 'string' && uuid.test(v.editionId) && typeof v.recipientId === 'string' && uuid.test(v.recipientId)
+    && instant(v.preparedAt) && instant(v.reviewDueAt) && v.preparedAt < v.reviewDueAt
+    && EDITION_TYPES.some(t => t === v.audience) && (v.predecessorSha256 === null || typeof v.predecessorSha256 === 'string'
+    && SHA256_HEX.test(v.predecessorSha256)), 'Invalid recipient, edition, classification, predecessor or review dates.');
+  if (v.controlledOriginals !== undefined) {
+    const pins = strictObject(v.controlledOriginals, 'Controlled original pins', [], originalIds);
+    requireFact(Object.values(pins).every(value => typeof value === 'string' && SHA256_HEX.test(value)), 'Invalid controlled original digest.');
+  }
+  return v as unknown as CopySelection;
+}
+const RESPONSIBILITIES = {
+  supplierQA: ['Release scope, risk and requirements disposition', 'Installation, operational and performance qualification',
+    'SOPs, audit review, clock, access, supplier oversight and archive/restore evidence', 'Deviation closure, signatures and change control'],
+  sponsor: ['Study configuration, UAT and cutover', 'Site delegation and training, interface reconciliation and post-closure access'],
+  documentControl: ['Recipient authorization, external issue, delivery record and retrieval of earlier editions'],
+};
+const ISSUE_REQUIREMENTS = {
+  master: VALIDATION_PACKAGE_REQUIREMENT.requirementId, copy: 'validation-recipient-copy',
+} as const;
+const trace = PART11_MAPPINGS.find(mapping => mapping.section === '11.10(b)')!;
+const controlledIndex = ['01-applicability-assessment','02-validation-plan','03-user-requirements-spec','04-functional-requirements-spec',
+  '05-risk-assessment','06-traceability-matrix','07-iq-protocol','08-oq-protocol','09-pq-protocol','10-deviation-log','11-capa-records',
+  '12-validation-summary','13-sop-gap-analysis','15-training-matrix','16-release-gate-checklist'];
+/** Start from explicitly transferable fields. Raw originals, run labels and operator-supplied prose stay in the master. */
+export function prepareCopy(directory: string, selection: CopySelection, reader: MasterReader = retainedMaster) {
+  const copy = parseSelection(selection);
+  const {manifest, manifestSha256, runOfRecord} = verifiedMaster(reader, directory);
+  requireFact(copy.preparedAt >= new Date(manifest.sealedAt).toISOString(), 'Edition predates its sealed parent.');
+  const release = manifest.releaseUnderTest;
+  const exampleId = trace.testCaseIds[0];
+  const samples: { runnerOutcome: 'passed'|'failed'|'pending'; originalRecordSha256: string }[] = [];
+  const qualification = manifest.categories.map(category => {
+    const relative = 'evidence/' + category.category + '/' + category.category + '-results.json';
+    const file = manifest.files.find(entry => entry.path === relative);
+    requireFact(file,'Category evidence file missing from the master.');
+    const bytes = reader.read(directory, relative);
+    requireFact(sha256(bytes) === file.sha256 && bytes.length === file.bytes, 'Original changed since master verification.');
+    const records: unknown = JSON.parse(bytes.toString('utf8'));
+    requireEvidenceResults(records, relative);
+    const counts = {passed:0,failed:0,pending:0};
+    for (const result of records) {
+      const pinned = release && result.releaseUnderTest && canonicalJson(releaseStamp(release), 'release') === canonicalJson(result.releaseUnderTest, 'stamp');
+      const state = caseState(result);
+      const outcome = state === 'passed' && !pinned ? 'pending' : state;
+      counts[outcome]++;
+      if (category.category === 'oq' && result.testCaseId === exampleId) samples.push({runnerOutcome: outcome,
+        originalRecordSha256: sha256(canonicalJson(result, 'original record'))});
+    }
+    return {category:category.category,total:records.length,reportedPassed:category.passed,...counts};
+  });
+  const holds: string[] = [];
+  if (manifest.synthetic) holds.push('Synthetic engineering evidence');
+  if (!manifest.executed) holds.push('No qualification executed');
+  if (!release || !manifest.target?.observedAt || !manifest.executor || !runOfRecord) holds.push('Release execution provenance incomplete');
+  if (!manifest.configurationUnderTest || manifest.configurationUnderTest.mismatches.length) holds.push('Target configuration unconfirmed');
+  const inventory = manifest.configurationUnderTest?.flags.INSPECTION_COPY_TA3_INVENTORY;
+  holds.push(inventory === false ? 'W-1 inspection inventory declared disabled. QA confirms the scope exclusion.'
+    : 'W-1 inspection inventory requires its release-bound suite 18 case and original-row evidence.');
+  holds.push('O-7 deviation performance claims require the retained scorer, reconstruction and PQT-001 through PQT-006; QA determines applicability.');
+  for (const category of ['iq','oq','pq'] as const) {
+    const run = manifest.categories.find(c => c.category === category);
+    if (!run || !run.total || run.failed) holds.push(category.toUpperCase() + ' requires case reconciliation and controlled disposition');
+  }
+  return { contract: 'validation-recipient-copy/1' as const, product: 'AccuraTrial Electronic Data Capture System',
+    intendedUse: 'Supplier validation evidence for electronic clinical trial data capture within the selected release and sponsor-defined study workflows.',
+    owner: 'Supplier QA and document control', classification: 'Controlled recipient copy', selection: copy,
+    parent: {manifestSha256, packageHash: manifest.packageHash, releaseIdentityHash: release?.identityHash ?? null},
+    index: controlledIndex.map(documentId => ({documentId, originalSha256: manifest.files.find(f => f.path === documentId + '.md')?.sha256 ?? null})),
+    controls: RESPONSIBILITIES, qualification, limitations: holds,
+    sampleTrace: {regulatorySection: trace.section, control: trace.title, caseId: exampleId, sample: samples[0] ?? null,
+      originalFileSha256: manifest.files.find(f => f.path === 'evidence/oq/oq-results.json')?.sha256 ?? null,
+      disposition: 'Consult the controlled QA disposition for this requirement and evidence.'},
+    inspection: 'Supplier QA controls access to the original signed records and the sealed qualification package.',
+    authorization: 'Issue and delivery are governed separately. Verify the exact edition and parent against the controlled disclosure record.' };
+}
+export function verifyCopy(bytes: Buffer, directory: string, selection: CopySelection, reader: MasterReader = retainedMaster) {
+  const expected = prepareCopy(directory, selection, reader);
+  requireFact(documentBytes(expected).equals(bytes), 'Recipient copy bytes differ from the selected edition and parent.');
+  return {copy: expected, sha256: sha256(bytes)};
+}
+export function verifyPriorEdition(previous: {directory:string; bytes:Buffer; selection:CopySelection}, next: {directory:string; bytes:Buffer; selection:CopySelection},
+  reader: MasterReader = retainedMaster) {
+  const old = verifyCopy(previous.bytes,previous.directory,previous.selection,reader);
+  const current = verifyCopy(next.bytes,next.directory,next.selection,reader);
+  requireFact(next.selection.predecessorSha256 === old.sha256 && previous.selection.editionId !== next.selection.editionId
+    && previous.selection.recipientId === next.selection.recipientId && previous.selection.audience === next.selection.audience
+    && previous.selection.preparedAt <= next.selection.preparedAt, 'Edition history does not match the retained predecessor.');
+  return {status:'verified-retained-edition-chain',predecessorSha256:old.sha256,successorSha256:current.sha256};
+}
+
+/** Reads the actual IL completeness endpoint. Its transport authenticates the server and the authorized reader. */
+export interface FilingReader { completeness(projectId: string): Promise<unknown> }
+export function httpFilings(origin: string, token: string, get: typeof fetch = fetch): FilingReader {
+  const base = new URL(origin);
+  requireFact(base.protocol === 'https:' && !base.username && !base.password && base.pathname === '/' && !base.search && !base.hash && token.trim(),
+    'Configure the trusted HTTPS eTMF origin and read credential.');
+  return {async completeness(projectId) {
+    requireFact(uuid.test(projectId), 'A project UUID is required.');
+    const response = await get(new URL('/api/projects/' + projectId + '/tmf/completeness', base),
+      {headers: {authorization: 'Bearer ' + token, accept: 'application/json'}, redirect: 'error', signal: AbortSignal.timeout(15000)});
+    requireFact(response.ok, 'eTMF completeness read failed.');
+    return response.json();
+  }};
+}
+function one(rows: unknown, predicate: (row: Record<string, unknown>) => boolean, message: string) {
+  requireFact(Array.isArray(rows), message);
+  const matches = rows.filter(isRecord).filter(predicate);
+  requireFact(matches.length === 1, message);
+  return matches[0];
+}
+const nonempty = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
+function signedAssignment(census: Record<string, unknown>, requirement: string, expectedHash: string) {
+  const slot = one(census.requirements, r => r.requirementId === requirement, 'Missing or ambiguous policy requirement.');
+  const binding = slot.binding;
+  requireFact(slot.status === 'satisfied' && Array.isArray(slot.holds) && !slot.holds.length && isRecord(slot.scope) && slot.scope.level === 'platform'
+    && slot.contentHash === expectedHash && nonempty(slot.documentId) && isRecord(binding) && isRecord(binding.action)
+    && binding.action.kind === 'document' && binding.action.requirementId === requirement && nonempty(binding.action.versionLabel)
+    && nonempty(binding.action.effectiveDate) && nonempty(binding.proposalId) && nonempty(binding.proposedBy)
+    && typeof binding.proposalHash === 'string' && SHA256_HEX.test(binding.proposalHash), 'Policy assignment does not bind this original.');
+  one(census.originalChecks, r => r.documentId === slot.documentId && r.contentHash === expectedHash && r.valid === true,
+    'Controlled original failed readback.');
+  const entry = one(census.proposals, r => isRecord(r.proposal) && r.proposal.proposalId === binding.proposalId, 'Missing or ambiguous decision history.');
+  const decision = entry.decision;
+  requireFact(entry.stale === false && canonicalJson(entry.proposal, 'proposal') === canonicalJson(binding, 'binding')
+    && isRecord(decision) && decision.decision === 'approved' && decision.proposalId === binding.proposalId
+    && decision.proposalHash === binding.proposalHash && decision.sourceHash === binding.sourceHash && nonempty(binding.sourceHash)
+    && nonempty(decision.decisionId) && nonempty(decision.reviewedBy) && decision.reviewedBy !== binding.proposedBy,
+    'Missing independent current approval of this assignment.');
+  const sig = decision.signature;
+  requireFact(isRecord(sig) && sig.contract === 'intelligence-tmf-decision-signature/1' && sig.authenticationMethod === 'verified_session'
+    && sig.signerUserId === decision.reviewedBy && nonempty(sig.signerPrintedName) && instant(sig.signingTimestamp)
+    && sig.signingTimestamp === decision.reviewedAt && sig.meaningOfSignature === 'REVIEW_APPROVAL' && nonempty(sig.signatureStatement)
+    && nonempty(sig.signatureSessionId) && nonempty(sig.issuer) && Number.isSafeInteger(sig.authenticationTime)
+    && sig.signedEntityType === 'tmf-document-assignment' && sig.signedEntityId === binding.proposalId
+    && sig.signedRecordHash === 'sha256:' + binding.proposalHash && sig.signedSourceHash === decision.sourceHash, 'Unverified or unbound eTMF decision signature.');
+  return {decisionId: decision.decisionId, reviewedAt: sig.signingTimestamp};
+}
+export async function checkFiling(directory: string, bytes: Buffer, selection: CopySelection, projectId: string, reader: FilingReader,
+  now: Date, master: MasterReader = retainedMaster, delivered?: unknown) {
+  const checked = verifyCopy(bytes, directory, selection, master);
+  requireFact(uuid.test(projectId) && selection.preparedAt <= now.toISOString() && (delivered !== undefined || now.toISOString() < selection.reviewDueAt),
+    'Edition is outside its review window.');
+  const census = await reader.completeness(projectId);
+  requireFact(isRecord(census) && census.projectId === projectId && census.scopeAuthority === 'independently-approved-policy',
+    'eTMF readback does not match the selected project and policy.');
+  if (selection.audience !== 'prospect-overview') {
+    const {manifest,runOfRecord} = verifiedMaster(master,directory);
+    requireFact(!manifest.synthetic && manifest.executed && runOfRecord && manifest.executor && manifest.releaseUnderTest
+      && manifest.target?.observedAt && manifest.configurationUnderTest, 'Release and study dossiers require a selected run of record.');
+  }
+  const required = selection.audience === 'prospect-overview' ? [] : selection.audience === 'supplier-qualification' ? supplierOriginals : originalIds;
+  for (const id of required) requireFact(selection.controlledOriginals?.[id], 'Missing controlled original for ' + id + '.');
+  const parentApproval = signedAssignment(census, ISSUE_REQUIREMENTS.master, checked.copy.parent.manifestSha256);
+  const editionApproval = signedAssignment(census, ISSUE_REQUIREMENTS.copy, checked.sha256);
+  const originals = Object.entries(selection.controlledOriginals ?? {}).map(([id, hash]) => {
+    const approval = signedAssignment(census, 'validation-' + id, hash!);
+    requireFact(approval.reviewedAt <= editionApproval.reviewedAt, 'Controlled original was approved after the edition.');
+    return {id, sha256: hash, approval};
+  });
+  requireFact(parentApproval.decisionId !== editionApproval.decisionId && parentApproval.reviewedAt <= editionApproval.reviewedAt
+    && editionApproval.reviewedAt >= selection.preparedAt && editionApproval.reviewedAt <= now.toISOString(), 'Filing approval chronology conflicts with this edition.');
+  let deliveryProof: {receiptSha256: string; deliveredAt: string; approval: ReturnType<typeof signedAssignment>} | null = null;
+  if (delivered !== undefined) {
+    const entry = strictObject(delivered, 'Delivery record', ['contract','editionId','recipientId','copySha256','parentManifestSha256','deliveredAt','deliveryEvidenceSha256']);
+    requireFact(entry.contract === 'validation-delivery-record/1' && entry.editionId === selection.editionId && entry.recipientId === selection.recipientId
+      && entry.copySha256 === checked.sha256 && entry.parentManifestSha256 === checked.copy.parent.manifestSha256 && instant(entry.deliveredAt)
+      && editionApproval.reviewedAt <= entry.deliveredAt && entry.deliveredAt <= now.toISOString() && entry.deliveredAt < selection.reviewDueAt
+      && typeof entry.deliveryEvidenceSha256 === 'string' && SHA256_HEX.test(entry.deliveryEvidenceSha256), 'Delivery record conflicts with the authorized edition.');
+    const receiptSha256 = sha256(documentBytes(entry));
+    const approval = signedAssignment(census, 'validation-recipient-delivery', receiptSha256);
+    requireFact(entry.deliveredAt <= approval.reviewedAt && approval.reviewedAt <= now.toISOString(), 'Delivery attestation chronology is inconsistent.');
+    deliveryProof = {receiptSha256, deliveredAt: entry.deliveredAt, approval};
+  }
+  return {contract: 'validation-disclosure-readback/1', status: deliveryProof ? 'controlled-delivery-record-verified' : 'signed-assignments-verified', projectId,
+    parentManifestSha256: checked.copy.parent.manifestSha256, recipientCopySha256: checked.sha256,
+    recipientId: selection.recipientId, editionId: selection.editionId, parentApproval, editionApproval, originals, checkedAt: now.toISOString(),
+    delivery: deliveryProof};
+}

@@ -15,6 +15,50 @@ npm run generate:all -- --base-url http://localhost:3000 --release-api <sha> --r
   --synthetic-qualification --retain-root C:/Projects/.synthetic-trial-data/runs/validation-packages
 ```
 
+## Recipient editions and continuing qualification
+
+Use a sealed master and a separate local working directory. The commands below project a controlled index, aggregate runner counts, responsibility matrix, limitations and a sanitized §11.10(b) trace. Supplier QA retains the privileged originals. Only fixed application fields, counts, opaque UUIDs and hashes enter the edition. The selection file uses this format.
+
+```json
+{
+  "editionId": "2723c003-e706-4eb2-8791-5c701b24bd8e",
+  "recipientId": "a5c9c5e8-b0f7-41a0-84b4-43b5317cb983",
+  "preparedAt": "2026-12-01T17:00:00.000Z",
+  "reviewDueAt": "2027-01-01T17:00:00.000Z",
+  "audience": "prospect-overview",
+  "predecessorSha256": null
+}
+```
+
+```sh
+npm run validation:client -- prepare MASTER selection.json recipient.json
+npm run validation:client -- verify MASTER selection.json recipient.json
+npm run validation:client -- filing MASTER selection.json recipient.json PROJECT_UUID
+npm run validation:client -- delivery MASTER selection.json recipient.json PROJECT_UUID delivery.json
+npm run validation:client -- change PREVIOUS_MASTER CANDIDATE_MASTER previous-baseline.json candidate-baseline.json
+npm run validation:client -- history OLD_MASTER old-selection.json old-copy.json NEW_MASTER new-selection.json new-copy.json
+```
+
+Keep the internal recipient identity mapping in document control. For a corrected edition, use a new edition UUID and the SHA-256 of the previous edition's exact bytes for `predecessorSha256`. Retain both copies, selections and masters. `prepare` creates a new file exclusively. `verify` checks its exact bytes against that selection and independently rechecked master. The master hash must match its independently retained controlled reference. An engineering sample can illustrate the format with its synthetic qualification label.
+
+Document control follows the master filing instructions and prepares a platform policy requirement named `validation-recipient-copy` for the exact recipient file. `filing` reads the authorized project's existing completeness endpoint using the independently configured HTTPS `VALIDATION_TMF_ORIGIN` and `VALIDATION_TMF_TOKEN`. Supply a short-lived credential through the environment. The reader checks the satisfied slot, verified original bytes, current binding, distinct proposer and reviewer, and verified-session signature for the exact assignment. It reports the controlled decision references. The original master receives its own independent assignment under `computerised-system-validation-package`.
+
+For a `supplier-qualification` edition, add `controlledOriginals` to the selection, mapping each of these keys to the SHA-256 of its authorized original. The corresponding platform policy requirement is `validation-` followed by the key. All seven signed assignments must exist before the edition's approval.
+
+- `intended-use-and-approved-plan`
+- `risk-acceptance-and-traceability`
+- `executed-iq-oq-pq`
+- `operational-controls-and-restore`
+- `training-population-and-qualification`
+- `deviations-and-release-disposition`
+- `signature-configuration-and-independent-qa`
+
+A `sponsor-supplement` also requires `study-configuration-and-uat`, `site-delegation-and-training`, `interface-reconciliation-and-cutover` and `post-closure-access` for that study. QA reviews the substance and scope of each original. The filing read checks identity, custody and recorded approval. Recipient releases require the agreed scope, selected installation and QA release decision. Operators should retain signing configuration, authorized uploader/reviewer identities and signature-independence evidence in the controlled QA record.
+
+After actual delivery, document control files a canonical UTF-8 JSON record with keys `contract` (`validation-delivery-record/1`), `editionId`, `recipientId`, `copySha256`, `parentManifestSha256`, `deliveredAt` and `deliveryEvidenceSha256`. File the canonical JSON bytes with lexicographically sorted member names and one trailing LF under `validation-recipient-delivery`. The delivery read verifies that governed record against the approved edition, recipient, chronology and original proof digest. Keep the actual proof and recipient mapping under authorized custody. The CLI performs read-only eTMF operations.
+
+For change assessment, both baseline arguments can be omitted. Each supplemental baseline uses `{"contract":"validation-change-baseline/1","parentManifestSha256":"<manifest SHA-256>","pins":{"schema":"<SHA-256>"}}`. Pins may cover schema, issuer, infrastructure, model, prompt, content and integration. Use digests of controlled configuration originals. The tool independently compares recorded binary, contract and flag identities. It reports missing values as unassessed and requires independent review before a matching observation supports reuse. File the resulting review alongside rollback and archive-retrieval evidence, measured recovery, sponsor impact, training or consent decisions, and the signed disposition.
+
 ## CLI Options
 
 ```bash

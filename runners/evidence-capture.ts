@@ -242,7 +242,7 @@ export function canonicalJson(value: unknown, subject: string, ancestors = new S
   } finally { ancestors.delete(value); }
 }
 
-function requireEvidenceResults(value: unknown, source: string): asserts value is EvidenceResult[] {
+export function requireEvidenceResults(value: unknown, source: string): asserts value is EvidenceResult[] {
   if (!Array.isArray(value)) throw new Error(`Invalid evidence in ${source}: expected a result array`);
   const seen = new Set<string>();
   for (const [index, item] of value.entries()) {

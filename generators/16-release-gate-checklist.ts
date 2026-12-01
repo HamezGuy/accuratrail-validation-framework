@@ -86,7 +86,7 @@ interface QualificationEvidence {
   releaseConflict: boolean;
 }
 
-function caseState(row: EvidenceResult): 'passed' | 'failed' | 'pending' {
+export function caseState(row: EvidenceResult): 'passed' | 'failed' | 'pending' {
   if (row.captureError !== undefined || row.outcomeCode === 'IQ_CHECK_ERROR' || row.testCaseId.endsWith('-RUN-INTERRUPTED')) return 'failed';
   if (row.method === 'MANUAL') return 'pending';
   // Negative authorization checks can legitimately pass at 401/403. An absent HTTP response cannot.
