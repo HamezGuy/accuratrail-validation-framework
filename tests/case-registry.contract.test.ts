@@ -247,6 +247,29 @@ test('training matrix refuses mismatched census, table, body, row and duplicate 
   assert.throws(() => generateTrainingMatrix(dir, dir, { read: () => JSON.stringify(capture(repeated)) }), /duplicate learner\/course/);
 });
 
+test('segmented native inspection evidence retains its manifest and refuses missing, reordered or changed bytes', t => {
+  const dir=workspace(t);
+  const source=path.join(__dirname,'fixtures','training-inspection-package-v2.synthetic.json');
+  const original=fs.readFileSync(source,'utf8');
+  const packet=JSON.parse(original);
+  const retained=retainTrainingInspectionEvidence(source,dir);
+  assert.equal(fs.readFileSync(retained,'utf8'),original);
+  generateTrainingMatrix(dir,dir);
+  const report=fs.readFileSync(path.join(dir,'15-training-matrix.md'),'utf8');
+  assert.match(report,/training-inspection-evidence\/2/);
+  assert.ok(report.includes(packet.manifest.manifestHash));
+  assert.match(report,/acc_training_decision_signatures \(0\)/);
+  assert.match(report,/acc_training_effort_intervals \(0\)/);
+  for (const change of ['reorder','omit','row','other-manifest']) {
+    const v=JSON.parse(original);
+    if (change==='reorder') v.segments.reverse();
+    if (change==='omit') v.segments.pop();
+    if (change==='row') v.segments.find((s: {count:number})=>s.count).rows[0].nativeJson='{"id":88}';
+    if (change==='other-manifest') v.segments[0].manifestHash='0'.repeat(64);
+    assert.throws(()=>verifyTrainingInspectionEvidence(JSON.stringify(v),'fixture'),/invalid segmented/);
+  }
+});
+
 test('the tests-live mapping is read into the traceability matrix and names existing scripts', t => {
   const directory = workspace(t);
   const testsLive = resolveTestsLiveRoot(defaultWorkspaceRoot());

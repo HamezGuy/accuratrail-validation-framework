@@ -1,0 +1,318 @@
+{
+  "schemaVersion": "training-inspection-package/2",
+  "manifest": {
+    "schemaVersion": "training-inspection-evidence/2",
+    "nonce": "11111111111111111111111111111111",
+    "observedAt": "2026-01-15T00:02:03.456Z",
+    "consistency": "training-snapshot-with-separate-native-observations",
+    "captureId": "11111111-1111-4444-8111-111111111111",
+    "capturedAt": "2026-01-15T00:02:03.456Z",
+    "segments": [
+      {
+        "ordinal": 0,
+        "table": "acc_training_obligations",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 1,
+        "table": "acc_training_obligation_events",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 2,
+        "table": "acc_training_impact_plans",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 3,
+        "table": "acc_training_impact_events",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 4,
+        "table": "acc_training_courses",
+        "count": 1,
+        "bytes": 28,
+        "contentHash": "331345c446154d429af7d7c46c364bd4d09dd7acafa038ebc9375b33c1df8173"
+      },
+      {
+        "ordinal": 5,
+        "table": "acc_training_slides",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 6,
+        "table": "acc_training_questions",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 7,
+        "table": "acc_training_records",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 8,
+        "table": "acc_training_record_history",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 9,
+        "table": "acc_training_material_drafts",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 10,
+        "table": "acc_training_material_publications",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 11,
+        "table": "acc_training_material_events",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 12,
+        "table": "acc_training_audit_log",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 13,
+        "table": "acc_training_decision_signatures",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "ordinal": 14,
+        "table": "acc_training_effort_intervals",
+        "count": 0,
+        "bytes": 0,
+        "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    ],
+    "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+    "nativeStudyId": 19,
+    "actorUserId": 2,
+    "studyIds": [
+      19
+    ],
+    "scopes": [
+      {
+        "studyId": 19
+      }
+    ],
+    "limits": {
+      "maxSegments": 256,
+      "maxSegmentRows": 10000,
+      "maxSegmentBytes": 8388608
+    },
+    "materialSources": [],
+    "impactSources": [],
+    "sourceChecks": [],
+    "impactChecks": [],
+    "originalPins": [],
+    "gaps": [],
+    "authorityHash": "7fcf2e34c4141b648b80a44ce7ddd5b7348f15c47573b88c4e508e2847e4c823",
+    "complete": true,
+    "limitations": [
+      "Synthetic qualification fixture."
+    ],
+    "evidenceHash": "edc9e7929cdc5dc85b205df4a560a0f9db695e0b4821088d66affac02c5b0554"
+  },
+  "segments": [
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 0,
+      "table": "acc_training_obligations",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 1,
+      "table": "acc_training_obligation_events",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 2,
+      "table": "acc_training_impact_plans",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 3,
+      "table": "acc_training_impact_events",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 4,
+      "table": "acc_training_courses",
+      "count": 1,
+      "bytes": 28,
+      "contentHash": "331345c446154d429af7d7c46c364bd4d09dd7acafa038ebc9375b33c1df8173",
+      "rows": [
+        {
+          "nativeJson": "{\"id\":8,\"title\":\"日本語\"}",
+          "sha256": "1dae198e3db72a9bb190f762903a8ed116ebc7a50d6690ea6ede9aa661ed4bf6"
+        }
+      ]
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 5,
+      "table": "acc_training_slides",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 6,
+      "table": "acc_training_questions",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 7,
+      "table": "acc_training_records",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 8,
+      "table": "acc_training_record_history",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 9,
+      "table": "acc_training_material_drafts",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 10,
+      "table": "acc_training_material_publications",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 11,
+      "table": "acc_training_material_events",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 12,
+      "table": "acc_training_audit_log",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 13,
+      "table": "acc_training_decision_signatures",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    },
+    {
+      "schemaVersion": "training-inspection-segment/1",
+      "captureId": "11111111-1111-4444-8111-111111111111",
+      "manifestHash": "c07b87bd59011682ea3ed5a0d48c1953418cf48a22c16455afac3077f74ef10e",
+      "ordinal": 14,
+      "table": "acc_training_effort_intervals",
+      "count": 0,
+      "bytes": 0,
+      "contentHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "rows": []
+    }
+  ]
+}

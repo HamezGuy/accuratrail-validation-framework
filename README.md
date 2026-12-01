@@ -515,7 +515,11 @@ the thirteen-store census, row, table and producer-body hashes) and retained as
 `evidence/training/training-inspection-evidence.json`. Each assigned obligation is
 shown at the training database cutoff, including inactive courses and evidence gaps.
 A pass is linked to the recorded assessment, exact revision, certificate, expiry
-and separate verification when present. The capture does not establish the current
+and separate verification when present. The same option accepts a `training-inspection-package/2`
+with the original v2 manifest and all v1 segments, including the decision-signature and effort stores.
+The matrix checks the packed shared reader's 15-table census, source pins, manifest, segment ordinals
+and original UTF-8 row hashes before grouping rows. It retains the original packet and exposes its manifest hash.
+The capture does not establish the current
 staff denominator, duty readiness, source authenticity or signatory approval.
 Confirm its custody against the authenticated inspection export. Without a capture the
 document says so and shows no requirement table.

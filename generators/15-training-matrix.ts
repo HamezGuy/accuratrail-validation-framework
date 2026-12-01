@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
+import { isTrainingInspectionPackage } from '@accura-trial/shared-types/training-inspection';
 import { canonicalJson, isRecord, strictObject } from '../runners/evidence-capture';
 import { e6r3 } from '../config/regulatory-scope';
 import {
@@ -18,11 +19,12 @@ const DOC_YEAR = new Date().getFullYear();
 /** Where the package retains the training module's own inspection capture. */
 export const TRAINING_EVIDENCE_RELATIVE = path.join('evidence', 'training', 'training-inspection-evidence.json');
 
-interface InspectionTable { table: string; count: number; contentHash: string; rows: Array<{ nativeJson: string; sha256: string }> }
+interface InspectionTable { table: string; count: number; contentHash?: string; rows: Array<{ nativeJson: string; sha256: string }> }
 
 /** The fields of the training module's `training-inspection-evidence/1` this generator reads. */
 interface TrainingInspectionEvidence {
-  schemaVersion: 'training-inspection-evidence/1';
+  schemaVersion: 'training-inspection-evidence/1' | 'training-inspection-evidence/2';
+  manifestHash?: string;
   nativeStudyId: number;
   scopes: Array<{ studyId: number; siteId?: number }>;
   capturedAt: string;
@@ -59,6 +61,17 @@ function assertEvidence(valid: unknown, reason: string): asserts valid {
 export function verifyTrainingInspectionEvidence(raw: string, source: string): TrainingInspectionEvidence {
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error(`${source} is not JSON.`); }
+  if (isRecord(parsed) && parsed.schemaVersion === 'training-inspection-package/2') {
+    assertEvidence(isTrainingInspectionPackage(parsed), `${source}: invalid segmented training inspection manifest, scope, segment census or original bytes.`);
+    const tables = new Map<string, InspectionTable>();
+    for (const segment of parsed.segments) {
+      const table = tables.get(segment.table) ?? {table: segment.table, count: 0, rows: []};
+      table.rows.push(...segment.rows);
+      table.count += segment.count;
+      tables.set(table.table, table);
+    }
+    return {...parsed.manifest, tables: [...tables.values()]};
+  }
   const summary = ' is not a complete training-inspection-evidence/1 capture.';
   const bodyKeys = ['nativeStudyId','actorUserId','studyIds','scopes','capturedAt','authorityHash','complete','tables',
     'materialSources','sourceChecks','impactSources','impactChecks','originalPins','gaps','limitations'];
@@ -313,6 +326,7 @@ export function generate(outputDir: string, _workspaceRoot: string, source: Trai
       ['Observed at', evidence.observedAt],
       ['Authority hash', evidence.authorityHash],
       ['Evidence hash (training module)', evidence.evidenceHash],
+      ...(evidence.manifestHash ? [['Segment manifest hash (training module)', evidence.manifestHash]] : []),
       ['Tables', evidence.tables.map(table => `${table.table} (${table.count})`).join(', ')],
     ]);
     content += '\n';
