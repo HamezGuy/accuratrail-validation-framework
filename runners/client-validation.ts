@@ -337,7 +337,7 @@ async function verifyControlledHistory(directory:string, master:MasterReader, ma
   const configHash=sha256(input('target-configuration'));
   requireFact(manifest.configurationUnderTest?.sha256===configHash && manifest.framework.commit===release.framework.commit && manifest.framework.dirty===false,
     'Controlled configuration or framework release differs from the sealed master.');
-  const {admitControlledRun}=await import('./controlled-qualification');
+  const {admitControlledRun,parseControlledRun}=await import('./controlled-qualification');
   const recovered=await admitControlledRun(authBytes,{release,target:target.baseUrl,createdAt:manifest.createdAt,now:new Date(received.authorizedAt),
     executor:manifest.executor.name,operator:received.operatorUser,project,planHash:plan.approvedPlanSha256,configHash,
     categories:received.categories as string[],oqSuites:received.oqSuites as number[],ta3PlanHash:manifest.inputs.some(i=>i.role==='ta3-oq-plan')?sha256(input('ta3-oq-plan')):null},
@@ -348,6 +348,7 @@ async function verifyControlledHistory(directory:string, master:MasterReader, ma
     && cleanup.releaseIdentityHash===release.identityHash && cleanup.approvedPlanSha256===plan.approvedPlanSha256 && cleanup.authorizationSha256===sha256(authBytes)
     && cleanup.observedAt>=manifest.sealedAt,'Fixture cleanup does not address this package, release, grant and protocol.');
   verifiedOriginal(census,cleanup.reconciliationOriginalSha256);
+  return parseControlledRun(parse(authBytes),'Verified permit').operatorPrincipalId;
 }
 export async function checkFiling(directory: string, bytes: Buffer, selection: CopySelection, projectId: string, reader: FilingReader,
   now: Date, master: MasterReader = retainedMaster, delivered?: unknown) {
@@ -358,6 +359,7 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
   requireFact(isRecord(census) && census.projectId === projectId && census.scopeAuthority === 'independently-approved-policy',
     'eTMF readback does not match the selected project and policy.');
   const {manifest,runOfRecord} = verifiedMaster(master,directory);
+  let controlledOperator: string | undefined;
   if (selection.audience !== 'prospect-overview') {
     requireFact(!manifest.synthetic && manifest.executed && runOfRecord && manifest.executor && observedComponentTuple(manifest.releaseUnderTest) === 'matched'
       && manifest.target?.observedAt && manifest.configurationUnderTest && !manifest.configurationUnderTest.mismatches.length, 'Release and study dossiers require a selected run of record.');
@@ -370,7 +372,7 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
     }
     const authorization=manifest.inputs.find(i=>i.role==='controlled-qualification');
     if (authorization) {
-      await verifyControlledHistory(directory,master,manifest,checked.copy.parent.manifestSha256,selection,projectId,reader,census);
+      controlledOperator=await verifyControlledHistory(directory,master,manifest,checked.copy.parent.manifestSha256,selection,projectId,reader,census);
     }
     requireFact(selection.deployment && (delivered !== undefined || now.toISOString() < selection.deployment.reviewDueAt), 'A current controlled deployment and training policy readback is required.');
   }
@@ -379,7 +381,7 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
   const parentApproval = signedAssignment(census, ISSUE_REQUIREMENTS.master, checked.copy.parent.manifestSha256);
   const editionApproval = signedAssignment(census, ISSUE_REQUIREMENTS.copy, checked.sha256);
   const originals = Object.entries(selection.controlledOriginals ?? {}).map(([id, hash]) => {
-    const approval = signedAssignment(census, 'validation-' + id, hash!);
+    const approval = signedAssignment(census, 'validation-' + id, hash!,id==='owned-fixture-cleanup-and-disposition'?controlledOperator:undefined);
     if (id==='owned-fixture-cleanup-and-disposition') requireFact(selection.cleanup && approval.reviewedAt>=selection.cleanup.observedAt,'Cleanup approval predates its run or reconciliation.');
     if (id === 'intended-use-and-approved-plan') {
       const reference = manifest.inputs.find(input => input.role === 'qualification-plan-reference');

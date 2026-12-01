@@ -243,6 +243,11 @@ test('qualified release copies bind actual observations, dated configuration, wa
   const wrongClean={...cleanup,packageId:project};
   const wrongSelection={...controlledSelection,cleanup:wrongClean,controlledOriginals:{...originals,'owned-fixture-cleanup-and-disposition':sha256(documentBytes(wrongClean))}};
   await assert.rejects(checkFiling(pkg.dir,documentBytes(prepareCopy(pkg.dir,wrongSelection,controlledReader)),wrongSelection,project,controlFilings,new Date(reviewedAt),controlledReader),/does not address/);
+  const decision=cleanupEntry.proposal.decision;
+  const independentReviewer=decision.reviewedBy;
+  decision.reviewedBy=decision.signature.signerUserId=permit.operatorPrincipalId;
+  await assert.rejects(file(),/independent reviewer/);
+  decision.reviewedBy=decision.signature.signerUserId=independentReviewer;
   cleanupEntry.proposal.decision.reviewedAt=cleanupEntry.proposal.decision.signature.signingTimestamp=admittedAt;
   await assert.rejects(file(),/predates/);
   const planIndex = entries.findIndex(e => e.requirement.requirementId === 'validation-intended-use-and-approved-plan');
