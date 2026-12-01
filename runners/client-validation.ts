@@ -5,7 +5,7 @@ import { caseState, EXPECTED_CASES } from '../generators/helpers/qualification-s
 import { PART11_MAPPINGS } from '../generators/helpers/compliance-mapping';
 import { VALIDATION_PACKAGE_REQUIREMENT } from '../generators/helpers/tmf-filing';
 import { canonicalJson, isRecord, requireEvidenceResults, strictObject } from './evidence-capture';
-import { verifyPackage, type PackageVerification } from './evidence-package';
+import { parseQualificationPlanReference, verifyPackage, type PackageVerification } from './evidence-package';
 import { SHA256_HEX, observedComponentTuple, releaseStamp } from './release-identity';
 
 /** The integrity verifier and original bytes must address the same retained master. */
@@ -142,9 +142,10 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
     const run = qualification.find(c => c.category === category);
     if (!run || !run.total || run.failed || run.pending || run.missingCases) holds.push(category.toUpperCase() + ' requires case reconciliation and controlled disposition');
   }
-  return { contract: 'validation-recipient-copy/1' as const, product: 'AccuraTrial Electronic Data Capture System',
+  return { contract: 'validation-recipient-copy/2' as const, product: 'AccuraTrial Electronic Data Capture System',
     intendedUse: 'Supplier validation evidence for electronic clinical trial data capture within the selected release and sponsor-defined study workflows.',
-    owner: 'Supplier QA and document control', classification: 'Controlled recipient copy', selection: copy,
+    owner: 'Supplier QA and document control', classification: manifest.synthetic ? 'Synthetic engineering example · Unissued' : 'Recipient edition prepared for document control',
+    evidenceClass: manifest.synthetic ? 'synthetic' as const : 'release-observations' as const, selection: copy,
     parent: {manifestSha256, packageHash: manifest.packageHash, releaseIdentityHash: release?.identityHash ?? null},
     index: controlledIndex.map(documentId => ({documentId, originalSha256: manifest.files.find(f => f.path === documentId + '.md')?.sha256 ?? null})),
     controls: RESPONSIBILITIES, qualification, limitations: holds,
@@ -155,20 +156,25 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
     authorization: 'Issue and delivery are governed separately. Verify the exact edition and parent against the controlled disclosure record.' };
 }
 /** Printable representation derived exclusively from the same constrained projection as the JSON edition. */
-export function readableCopy(copy: ReturnType<typeof prepareCopy>): Buffer {
+type RecipientEdition = ReturnType<typeof prepareCopy>;
+type ArchivedV1 = Omit<RecipientEdition,'contract'|'evidenceClass'> & {contract:'validation-recipient-copy/1'};
+export function readableCopy(copy: RecipientEdition | ArchivedV1): Buffer {
   const s=copy.selection;
-  const lines = ['# AccuraTrial EDC validation evidence', '', copy.classification + ' · ' + s.audience, '',
+  const synthetic = 'evidenceClass' in copy && copy.evidenceClass === 'synthetic';
+  const heading = synthetic ? '# Synthetic engineering example · Unissued' : '# AccuraTrial EDC validation evidence';
+  const passLabel = synthetic ? 'Passing observations (synthetic)' : 'Passed with release identity';
+  const lines = [heading, '', (synthetic ? copy.product : copy.classification) + ' · ' + s.audience, '',
     '| Edition | Recipient reference | Prepared (UTC) | Review due (UTC) |',
     '|---|---|---|---|', `| ${s.editionId} | ${s.recipientId} | ${s.preparedAt} | ${s.reviewDueAt} |`, '',
     copy.intendedUse, '', '**Release identity SHA-256** ' + (copy.parent.releaseIdentityHash ?? 'Unconfirmed'),
     '', '**Sealed parent manifest SHA-256** ' + copy.parent.manifestSha256,
     '', '**Package SHA-256** ' + copy.parent.packageHash,
     ...(s.predecessorSha256 ? ['', '**Predecessor copy SHA-256** ' + s.predecessorSha256] : []),
-    '', '## Qualification observed', '', '| Category | Records | Passed with release identity | Failed | Pending records | Required cases | Unobserved cases |',
+    '', '## Qualification observed', '', `| Category | Records | ${passLabel} | Failed | Pending records | Required cases | Unobserved cases |`,
     '|---|---:|---:|---:|---:|---:|---:|', ...copy.qualification.map(r=>`| ${r.category} | ${r.total} | ${r.passed} | ${r.failed} | ${r.pending} | ${r.requiredCases || '—'} | ${r.requiredCases ? r.missingCases : '—'} |`),
     '', '## Limitations and open decisions', '', ...copy.limitations.map(l=>'- ' + l),
     '', '## Control trace', '', `Section ${copy.sampleTrace.regulatorySection} · ${copy.sampleTrace.control} · Case ${copy.sampleTrace.caseId}`,
-    '', 'Observed result: ' + (copy.sampleTrace.sample?.runnerOutcome ?? 'Unexecuted'),
+    '', (synthetic ? 'Synthetic case observation: ' : 'Observed result: ') + (copy.sampleTrace.sample?.runnerOutcome ?? 'Unexecuted'),
     '', 'Retained record SHA-256: ' + (copy.sampleTrace.sample?.originalRecordSha256 ?? 'Unavailable'),
     '', 'Original results file SHA-256: ' + (copy.sampleTrace.originalFileSha256 ?? 'Unavailable'), '', copy.sampleTrace.disposition,
     '', '## Responsibilities', '', '| Accountable party | Responsibilities |', '|---|---|',
@@ -190,7 +196,12 @@ export function verifyCopy(bytes: Buffer, directory: string, selection: CopySele
 }
 export function verifyPriorEdition(previous: {directory:string; bytes:Buffer; selection:CopySelection}, next: {directory:string; bytes:Buffer; selection:CopySelection},
   reader: MasterReader = retainedMaster) {
-  const old = verifyCopy(previous.bytes,previous.directory,previous.selection,reader);
+  const oldEdition = prepareCopy(previous.directory,previous.selection,reader);
+  const {evidenceClass, ...versioned} = oldEdition;
+  const legacy: ArchivedV1 = {...versioned,contract:'validation-recipient-copy/1',classification:'Controlled recipient copy'};
+  requireFact([documentBytes(oldEdition),readableCopy(oldEdition),documentBytes(legacy),readableCopy(legacy)].some(b => b.equals(previous.bytes)),
+    'Predecessor edition differs from its verified parent.');
+  const old = {sha256:sha256(previous.bytes)};
   const current = verifyCopy(next.bytes,next.directory,next.selection,reader);
   requireFact(next.selection.predecessorSha256 === old.sha256 && previous.selection.editionId !== next.selection.editionId
     && previous.selection.recipientId === next.selection.recipientId && previous.selection.audience === next.selection.audience
@@ -257,8 +268,8 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
   const census = await reader.completeness(projectId);
   requireFact(isRecord(census) && census.projectId === projectId && census.scopeAuthority === 'independently-approved-policy',
     'eTMF readback does not match the selected project and policy.');
+  const {manifest,runOfRecord} = verifiedMaster(master,directory);
   if (selection.audience !== 'prospect-overview') {
-    const {manifest,runOfRecord} = verifiedMaster(master,directory);
     requireFact(!manifest.synthetic && manifest.executed && runOfRecord && manifest.executor && observedComponentTuple(manifest.releaseUnderTest) === 'matched'
       && manifest.target?.observedAt && manifest.configurationUnderTest && !manifest.configurationUnderTest.mismatches.length, 'Release and study dossiers require a selected run of record.');
     requireFact(selection.deployment && (delivered !== undefined || now.toISOString() < selection.deployment.reviewDueAt), 'A current controlled deployment and training policy readback is required.');
@@ -269,6 +280,16 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
   const editionApproval = signedAssignment(census, ISSUE_REQUIREMENTS.copy, checked.sha256);
   const originals = Object.entries(selection.controlledOriginals ?? {}).map(([id, hash]) => {
     const approval = signedAssignment(census, 'validation-' + id, hash!);
+    if (id === 'intended-use-and-approved-plan') {
+      const reference = manifest.inputs.find(input => input.role === 'qualification-plan-reference');
+      requireFact(reference, 'The run did not retain its preapproved plan reference.');
+      const source = master.read(directory,reference.path);
+      requireFact(sha256(source) === reference.sha256, 'Retained plan reference bytes changed.');
+      const plan = parseQualificationPlanReference(JSON.parse(source.toString('utf8').replace(/^\uFEFF/,'')),'Retained plan reference');
+      requireFact(plan.projectId === projectId && plan.releaseIdentityHash === manifest.releaseUnderTest?.identityHash
+        && plan.approvedPlanSha256 === hash && approval.reviewedAt < new Date(manifest.createdAt).toISOString(),
+        'The plan must address this release and project and be independently approved before execution began.');
+    }
     requireFact(approval.reviewedAt <= editionApproval.reviewedAt, 'Controlled original was approved after the edition.');
     return {id, sha256: hash, approval};
   });

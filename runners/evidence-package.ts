@@ -69,7 +69,7 @@ const PUBLIC_DATA_CITATION = 'declared public data under the filed basis';
  * target-configuration the --target-config declaration and platform-evidence-plan the
  * --platform-evidence plan of the platform summary. */
 export const INPUT_ROLES = [
-  'ta3-oq-plan', 'platform-evidence-plan', 'p13-plan', 'training-evidence',
+  'ta3-oq-plan', 'qualification-plan-reference', 'platform-evidence-plan', 'p13-plan', 'training-evidence',
   'benchmark-run-summary', 'benchmark-metrics', 'target-configuration',
 ] as const;
 export type PackageInputRole = typeof INPUT_ROLES[number];
@@ -179,6 +179,7 @@ export interface PackageOptions {
   executed: boolean;
   syntheticBasis: readonly SyntheticBasis[];
   inputs?: readonly PackageInputSource[];
+  qualificationReleaseHash?: string;
   /** An admission from admitPublicDataRun. Required for a package that imports a run and is not synthetic. */
   publicData?: PublicDataAdmission;
   /** The platform evidence plan cites a package admitted under the declared-public-data basis (checkPlatformEvidencePlan):
@@ -428,10 +429,20 @@ function prepareInput(source: PackageInputSource): PreparedInput {
   return { role: source.role, path: `inputs/${source.role}.json`, sha256: sha256(bytes), originalPath, bytes };
 }
 
+export function parseQualificationPlanReference(raw: unknown, at: string) {
+  const plan = strictObject(raw,at,['contract','projectId','releaseIdentityHash','approvedPlanSha256']);
+  packageCheck(plan.contract === 'qualification-plan-reference/1' && typeof plan.projectId === 'string'
+    && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(plan.projectId)
+    && typeof plan.releaseIdentityHash === 'string' && SHA256_HEX.test(plan.releaseIdentityHash)
+    && typeof plan.approvedPlanSha256 === 'string' && SHA256_HEX.test(plan.approvedPlanSha256), at + ': invalid controlled plan reference.');
+  return {projectId:plan.projectId,releaseIdentityHash:plan.releaseIdentityHash,approvedPlanSha256:plan.approvedPlanSha256};
+}
+
 /** Inputs whose contract this framework owns are read strictly before they are retained,
  * so a declaration with a key off its allowlist never enters a package. */
 const INPUT_CONTRACTS: Partial<Record<PackageInputRole, (value: unknown, at: string) => void>> = {
   'target-configuration': (value, at) => { parseTargetConfiguration(value, at); },
+  'qualification-plan-reference': parseQualificationPlanReference,
   'ta3-oq-plan': (value, at) => { parseTa3OqPlan(value, at); },
   'platform-evidence-plan': (value, at) => { parsePlatformEvidencePlan(value, at); },
 };
@@ -491,6 +502,11 @@ export function createPackage(options: PackageOptions): EvidencePackage {
       : 'The framework checkout\'s commit cannot be read; a retained package is the run of one commit. Pass '
         + '--allow-dirty-framework for a package that is not a run of record.');
   const prepared = (options.inputs ?? []).map(prepareInput);
+  const protocol = prepared.find(input => input.role === 'qualification-plan-reference');
+  if (protocol) {
+    const plan = parseQualificationPlanReference(JSON.parse(protocol.bytes.toString('utf8').replace(/^\uFEFF/,'')), 'Qualification plan');
+    packageCheck(plan.releaseIdentityHash === options.qualificationReleaseHash, 'Plan reference addresses another release under test.');
+  }
   packageCheck(new Set(prepared.map(input => input.role)).size === prepared.length, 'Each package input role is retained once.');
   // Only the D-LE-14 admission makes an imported run a package that is not synthetic, and only for the summary it read.
   const admitted = options.publicData?.admitted ? options.publicData : undefined;
@@ -560,6 +576,7 @@ export function createScratchRun(options: ScratchRunOptions): ScratchRun {
 /** Copies and hashes one more plan or declaration into inputs/<role>.json. */
 export function retainInput(evidencePackage: EvidencePackage, role: PackageInputRole, file: string): PackageInput {
   packageCheck(!evidencePackage.sealed, `Package ${evidencePackage.dir} is sealed; nothing more is retained in it.`);
+  packageCheck(role !== 'qualification-plan-reference','The preapproved plan reference can only be recorded at package creation.');
   return writeInput(evidencePackage, prepareInput({ role, file }));
 }
 

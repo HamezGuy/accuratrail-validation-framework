@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { verifyPackage, DEVELOPMENT_RUN_NOTICE, MANIFEST_FILE, SYNTHETIC_ROOT_MARKER } from '../runners/evidence-package';
 import { NOT_RUN_OF_RECORD_LINE, SCRATCH_FILING_LINE, SYNTHETIC_FILING_LINE, TMF_FILING_FILE } from '../generators/helpers/tmf-filing';
-import { frameworkCommit } from '../runners/release-identity';
+import { frameworkCommit, releaseIdentityFromInputs } from '../runners/release-identity';
 import { commitCheckout, temporaryCheckout, temporaryDirectory } from './generated-documents';
 import { ta3PlanJson } from './ta3-plan-fixture';
 
@@ -732,4 +732,26 @@ test('a platform evidence plan that breaks its contract is refused before any do
   assert.doesNotMatch(result.output, /--- Generators ---/);
   assert.match(runCli('pass', ['--docs-only', '--platform-evidence'], null, []).output, /--platform-evidence requires a path/);
   assert.match(runCli('pass', ['--docs-only', '--platform-root'], null, []).output, /--platform-root requires a directory/);
+});
+
+test('only the pre-run reference for the exact selected release reaches a retained runner', t => {
+  const directory = temporaryDirectory(t,'approved-protocol-');
+  const planFile = path.join(directory,'reference.json');
+  const identity = releaseIdentityFromInputs({api:API,ui:UI,core:CORE});
+  const projectId = '2d5dcd99-af80-4590-b134-35aa24fb2e84';
+  const source = (releaseIdentityHash:string) => JSON.stringify({contract:'qualification-plan-reference/1',projectId,releaseIdentityHash,approvedPlanSha256:'a'.repeat(64)});
+  fs.writeFileSync(planFile,source('b'.repeat(64)));
+  const home = markedRoot(t);
+  const args = ['--iq','--version','qa-reference','--synthetic-qualification','--qualification-plan-reference',planFile];
+  const rejected = runCli('pass',args,undefined,RELEASE,['--retain-root',home]);
+  assert.notEqual(rejected.status,0);
+  assert.match(rejected.output,/another release under test/);
+  assert.doesNotMatch(rejected.output,/OFFLINE_RUNNER /);
+  assert.deepEqual(fs.existsSync(home) ? fs.readdirSync(home) : [],[]);
+  fs.writeFileSync(planFile,source(identity.identityHash));
+  const accepted = runCli('pass',args,undefined,RELEASE,['--retain-root',home]);
+  assert.equal(accepted.status,0,accepted.output);
+  const master = path.join(home,fs.readdirSync(home)[0]);
+  const input = verifyPackage(master).manifest!.inputs.find(i=>i.role==='qualification-plan-reference')!;
+  assert.equal(fs.readFileSync(path.join(master,input.path),'utf8'),source(identity.identityHash));
 });

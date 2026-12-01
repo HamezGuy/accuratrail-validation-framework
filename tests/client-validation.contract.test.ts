@@ -15,10 +15,13 @@ const project = '2d5dcd99-af80-4590-b134-35aa24fb2e84';
 const selection: CopySelection = {editionId: 'c39eb693-b22b-4056-b5c8-476cb1ed5e7c',recipientId:'83fa681a-b26d-4821-a650-ddbb3ad56406',
   audience:'prospect-overview',preparedAt:'2090-01-01T00:00:00.000Z',reviewDueAt:'2090-12-01T00:00:00.000Z',predecessorSha256:null};
 const reviewedAt = '2090-01-01T03:00:00.000Z';
-function sealed(t: TestContext) {
+function sealed(t: TestContext, plan?: Record<string,string>) {
   const root = temporaryDirectory(t,'validation-client-');
   fs.writeFileSync(path.join(root,SYNTHETIC_ROOT_MARKER),'Synthetic test');
+  const ref = path.join(root,'plan-reference.json');
+  if (plan) fs.writeFileSync(ref, JSON.stringify(plan));
   const pkg = createPackage({retainRoot:path.join(root,'runs','validation-packages'),version:'private-label',executed:true,
+    qualificationReleaseHash:plan?.releaseIdentityHash, inputs:plan?[{role:'qualification-plan-reference',file:ref}]:[],
     syntheticBasis:['synthetic-qualification'],frameworkCheckout:temporaryCheckout(t,'validation-client-framework-')});
   t.after(() => setEvidenceMarking(undefined));
   saveEvidence(pkg.dir,'oq',[{testCaseId:'OQ-032',timestamp:new Date().toISOString(),method:'GET',endpoint:secret,
@@ -26,13 +29,13 @@ function sealed(t: TestContext) {
   const result=sealPackage(pkg);
   return {root,dir:pkg.dir,pin:result.manifestSha256};
 }
-function proposal(requirementId: string, contentHash: string) {
+function proposal(requirementId: string, contentHash: string, approvalTime = reviewedAt) {
   const proposalHash = sha256(requirementId);
   const binding = {action:{kind:'document',requirementId,versionLabel:'1',effectiveDate:'2090-01-01'},proposalId:'proposal-'+requirementId,
     proposedBy:'validation-lead',proposalHash,sourceHash:sha256('state')};
   const decision = {decisionId:'decision-'+requirementId,decision:'approved',proposalId:binding.proposalId,proposalHash,
-    sourceHash:binding.sourceHash,reviewedBy:'reviewer',reviewedAt,signature:{contract:'intelligence-tmf-decision-signature/1',
-      signerUserId:'reviewer',signerPrintedName:'Fixture reviewer',signingTimestamp:reviewedAt,meaningOfSignature:'REVIEW_APPROVAL',
+    sourceHash:binding.sourceHash,reviewedBy:'reviewer',reviewedAt:approvalTime,signature:{contract:'intelligence-tmf-decision-signature/1',
+      signerUserId:'reviewer',signerPrintedName:'Fixture reviewer',signingTimestamp:approvalTime,meaningOfSignature:'REVIEW_APPROVAL',
       signatureStatement:'Approved fixture',authenticationMethod:'verified_session',signatureSessionId:'session',issuer:'fixture',authenticationTime:360,
       signedEntityType:'tmf-document-assignment',signedEntityId:binding.proposalId,signedRecordHash:'sha256:'+proposalHash,signedSourceHash:binding.sourceHash}};
   return {requirement:{requirementId,status:'satisfied',holds:[],scope:{level:'platform'},contentHash,documentId:requirementId,binding},
@@ -66,7 +69,10 @@ test('both master readers produce exactly the same allowlisted edition and rejec
   await main(['render',pkg.dir,selected,printable]);
   await main(['verify',pkg.dir,selected,printable]);
   const human=fs.readFileSync(printable);
-  assert.match(human.toString(),/Synthetic engineering evidence/);
+  assert.match(human.toString(),/^# Synthetic engineering example · Unissued\r?\n/);
+  assert.match(human.toString(),/Passing observations \(synthetic\)/);
+  assert.doesNotMatch(human.toString(),/Controlled recipient copy|Passed with release identity|qualified release|^Observed result:/im);
+  assert.equal(copy.evidenceClass,'synthetic');
   assert.doesNotMatch(human.toString(),/answerKey|private-fixture|private-label|acc_training|[A-Za-z]:\\/);
   assert.equal(verifyCopy(human,pkg.dir,selection).representation,'markdown');
   await assert.rejects(main(['prepare',pkg.dir,selected,output]),/EEXIST/);
@@ -131,12 +137,22 @@ test('compare sealed releases, preserve predecessor retrieval and leave missing 
   assert.notEqual(verifyPriorEdition(prev,next).successorSha256,sha256(old));
   assert.throws(()=>verifyPriorEdition(next,prev),/predecessor/);
   assert.equal(verifyCopy(old,previous.dir,selection).sha256,sha256(old));
+  const {evidenceClass,...v2} = prepareCopy(previous.dir,selection);
+  const archived = documentBytes({...v2,contract:'validation-recipient-copy/1',classification:'Controlled recipient copy'});
+  const upgraded = {...edition,predecessorSha256:sha256(archived)};
+  const newBytes = documentBytes(prepareCopy(candidate.dir,upgraded));
+  assert.equal(verifyPriorEdition({...prev,bytes:archived},{...next,selection:upgraded,bytes:newBytes}).predecessorSha256,sha256(archived));
+  assert.throws(()=>verifyCopy(archived,previous.dir,selection),/differ/);
+
 });
 
 test('qualified release copies bind actual observations, dated configuration, waiver and intake policy, and every controlled original', async t=>{
-  const pkg=sealed(t), verified=verifyPackage(pkg.dir), observedAt='2089-12-31T00:00:00.000Z';
+  const observedAt='2089-12-31T00:00:00.000Z';
   const reported={api:'a'.repeat(40),ui:'b'.repeat(40),core:'none',training:'d'.repeat(40)};
   const release=await observeTargetVersion(releaseIdentityFromInputs(reported),'https://edc.fixture.invalid',async()=>Response.json({release:reported}));
+  const planHash = sha256('intended-use-and-approved-plan');
+  const ref = {contract:'qualification-plan-reference/1',projectId:project,releaseIdentityHash:release.identityHash,approvedPlanSha256:planHash};
+  const pkg=sealed(t,ref), verified=verifyPackage(pkg.dir);
   const configHash=sha256('observed-config');
   const reader: MasterReader={...retainedMaster,verify:()=>({...verified,manifest:{...verified.manifest!,synthetic:false,
     releaseUnderTest:release,executor:{name:'operator',osAccount:null},target:{baseUrl:'https://edc.fixture.invalid',observedAt,reportedVersion:'1'},
@@ -153,7 +169,7 @@ test('qualified release copies bind actual observations, dated configuration, wa
   assert.ok(copy.limitations.some(r=>r.includes('Universal clinical duty')));
   assert.ok(copy.limitations.some(r=>r.includes('native proxy controls')));
   const entries=[proposal('computerised-system-validation-package',pkg.pin),proposal('validation-recipient-copy',sha256(bytes)),
-    ...Object.entries(originals).map(([key,hash])=>proposal('validation-'+key,hash))];
+    ...Object.entries(originals).map(([key,hash])=>proposal('validation-'+key,hash,key==='intended-use-and-approved-plan'?'2000-01-01T00:00:00.000Z':reviewedAt))];
   const etmf:FilingReader={completeness:async()=>{
     const census=completeness(entries);
     for (const key of ['buildReceiptSha256','routeObservationSha256','configurationObservationSha256','waiverObservationSha256','importPolicySha256'] as const) {
@@ -165,6 +181,11 @@ test('qualified release copies bind actual observations, dated configuration, wa
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date('2090-07-01T00:00:00.000Z'),reader),/current controlled/);
   assert.throws(()=>prepareCopy(pkg.dir,{...s,deployment:{...deployment,clinicalDuty:'enforced'}},reader),/unbound/);
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,{completeness:async()=>completeness(entries)},new Date(reviewedAt),reader),/cited proof/);
+  const planIndex = entries.findIndex(e => e.requirement.requirementId === 'validation-intended-use-and-approved-plan');
+  const priorApproval = entries[planIndex];
+  entries[planIndex] = proposal('validation-intended-use-and-approved-plan',planHash,reviewedAt);
+  await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date(reviewedAt),reader),/before execution/);
+  entries[planIndex] = priorApproval;
   entries.pop();
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date(reviewedAt),reader),/policy requirement/);
 });

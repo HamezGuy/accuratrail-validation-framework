@@ -48,6 +48,7 @@ interface CliArgs {
   executor?: string;
   /** The validation-target-configuration/1 declaration of the live runners' target (IQ-033). */
   targetConfig?: string;
+  approvedPlanReference?: string;
   /** The ta3-oq-plan/1 the OQ suites 13 to 18 run from. */
   ta3OqPlan?: string;
   /** `--oq-suites`: the OQ suites to run; every suite when absent. */
@@ -144,6 +145,7 @@ function parseArgs(): CliArgs {
       case '--training-evidence':
       case '--benchmark-evaluator-root':
       case '--target-config':
+      case '--qualification-plan-reference':
       case '--ta3-oq-plan':
       case '--platform-evidence':
       case '--platform-root': {
@@ -152,6 +154,7 @@ function parseArgs(): CliArgs {
         if (arg === '--benchmark-run') args.benchmarkRun = value;
         else if (arg === '--p13-plan') args.p13Plan = value;
         else if (arg === '--training-evidence') args.trainingEvidence = value;
+        else if (arg === '--qualification-plan-reference') args.approvedPlanReference = value;
         else if (arg === '--target-config') args.targetConfig = value;
         else if (arg === '--ta3-oq-plan') args.ta3OqPlan = value;
         else if (arg === '--platform-evidence') args.platformEvidence = value;
@@ -197,6 +200,7 @@ function parseArgs(): CliArgs {
   if (args.benchmarkEvaluatorRoot && !args.benchmarkRun) throw new Error('--benchmark-evaluator-root requires --benchmark-run');
   if (args.retainRoot && args.noRetain) throw new Error('Pass --retain-root or --no-retain, not both.');
   // A documents run reads no declaration, as it imports no evidence.
+  if (args.approvedPlanReference && (!args.retainRoot || args.docsOnly || !liveRunnerSelected(args))) throw new Error('--qualification-plan-reference requires a retained live-runner package.');
   if (args.targetConfig && !args.docsOnly && !liveRunnerSelected(args)) {
     throw new Error('--target-config declares the configuration of the live runners\' target; select a live runner '
       + '(--iq, --oq, --pq, --security, --dr, --perf or --all).');
@@ -359,6 +363,7 @@ function packageInputs(args: CliArgs): PackageInputSource[] {
   if (args.trainingEvidence) inputs.push({ role: 'training-evidence', file: args.trainingEvidence });
   if (!args.docsOnly && args.p13Plan) inputs.push({ role: 'p13-plan', file: args.p13Plan });
   if (!args.docsOnly && args.benchmarkRun) inputs.push(...benchmarkRunInputs(args.benchmarkRun));
+  if (args.approvedPlanReference) inputs.push({role:'qualification-plan-reference',file:args.approvedPlanReference});
   if (!args.docsOnly && args.targetConfig) inputs.push({ role: 'target-configuration', file: args.targetConfig });
   if (!args.docsOnly && args.ta3OqPlan) inputs.push({ role: 'ta3-oq-plan', file: args.ta3OqPlan });
   // The platform summary is a document, so its plan is read in every mode, documents runs included.
@@ -415,7 +420,7 @@ async function main(): Promise<void> {
   if (args.retainRoot) {
     // Refused before anything runs when the root, a marker or an input is wrong.
     const evidencePackage = createPackage({
-      retainRoot: args.retainRoot, version, executed, syntheticBasis: basis, inputs: packageInputs(args), ...(publicData ? { publicData } : {}),
+      retainRoot: args.retainRoot, version, executed, syntheticBasis: basis, inputs: packageInputs(args), qualificationReleaseHash:args.releaseIdentity?.identityHash, ...(publicData ? { publicData } : {}),
       ...(platformEvidencePublicData ? { citesDeclaredPublicData: true } : {}),
       ...(args.allowDirtyFramework ? { allowDirtyFramework: true } : {}),
       ...(args.executor !== undefined ? { executor: args.executor } : {}),
