@@ -159,8 +159,9 @@ test('served native API image observation flows into IQ-036 and leaves unobserve
     /target reports api/i);
 });
 
-test('on the real trees IQ-034 lists the dead production settings of map/repo-runtime.md 5.4 and IQ-035 names the interop archive', () => {
-  // These are open defects of the EDC (RT-20, F17-09); when the EDC fixes one, update this block.
+test('on the real trees IQ-034 lists the dead production settings of map/repo-runtime.md 5.4 and IQ-035 verifies every vendored receipt', () => {
+  // IQ-034 lists open EDC defects (RT-20); when the EDC fixes one, update this block. F17-09 (the interop archive had no
+  // receipt) was fixed at libreclinicaapi 07be4a02: both interop 0.3.0 archives carry byte-reproduced receipts.
   const workspace = defaultWorkspaceRoot();
   const edc = resolveLibreclinicaApiRoot(workspace);
   sibling(path.join(edc, '.env.production.example'));
@@ -172,8 +173,8 @@ test('on the real trees IQ-034 lists the dead production settings of map/repo-ru
     assert.ok(keys.includes(key), `IQ-034 lists ${key}: ${dead.notes}`);
   }
   const receipts = checkVendoredReceipts(edc);
-  assert.equal(receipts.passed, false, receipts.notes);
-  assert.match(receipts.notes, /@accura-trial\/interop-middleware: no receipt .*accura-trial-interop-middleware-0\.3\.0\.[0-9a-f]{16}\.tgz\.json/);
+  assert.equal(receipts.passed, true, receipts.notes);
+  assert.doesNotMatch(receipts.notes, /no receipt/);
 });
 
 // The TA3 OQ suites against the EDC checkout (VAL-1/validation-oq, spec P20 4.5). The M-2 block, and the W-1
