@@ -75,6 +75,8 @@ Provision the read-only HTTPS `/.well-known/validation-qualification-environment
 
 Set `programScope` to `edc`, `edc-ta3`, `edc-pilot` or `edc-ta3-pilot` in a recipient selection. A supplier dossier and sponsor supplement require explicit scope. EDC-only counts exclude the 39 TA3 OQ cases and program benchmark cases. A selected TA3 scope adds the six O-7 cases and the original digest of document 22. A selected pilot adds the PQA/PQC cases and the original digest of document 23. Document 22 is a platform summary and document 23 is a pilot plan. Their originals contain broader program material and stay under QA control. Release and sponsor filing verifies the selected appendix digests are present.
 
+Fix the offered configuration before execution with `--applicability-profile FILE.json` (`validation-applicability-profile/1`, see `contracts/README.md`). The master retains it as `inputs/applicability-profile.json`. An edition cannot then select a program the profile does not offer. A capability the profile does not offer is listed as not offered, never counted or passed. A TA3 profile that excludes the optional O-7 reconstruction drops the six O-7 cases from the required benchmark population. A supplier or sponsor edition then files only when QA approved the exact exclusion original under `validation-capability-exclusion-ta3-deviation-reconstruction` in eTMF before execution began. A master without a profile keeps every TA3 limitation.
+
 After actual delivery, document control files a canonical UTF-8 JSON record with keys `contract` (`validation-delivery-record/1`), `editionId`, `recipientId`, `copySha256`, `parentManifestSha256`, `deliveredAt` and `deliveryEvidenceSha256`. File the canonical JSON bytes with lexicographically sorted member names and one trailing LF under `validation-recipient-delivery`. The delivery read verifies that governed record against the approved edition, recipient, chronology and original proof digest. Keep the actual proof and recipient mapping under authorized custody. The CLI performs read-only eTMF operations.
 
 For change assessment, both baseline arguments can be omitted. Each supplemental baseline uses `{"contract":"validation-change-baseline/1","parentManifestSha256":"<manifest SHA-256>","pins":{"schema":"<SHA-256>"}}`. Pins may cover schema, issuer, infrastructure, model, prompt, content and integration. Use digests of controlled configuration originals. The tool independently compares recorded binary, contract and flag identities. It reports missing values as unassessed and requires independent review before a matching observation supports reuse. File the resulting review alongside rollback and archive-retrieval evidence, measured recovery, sponsor impact, training or consent decisions, and the signed disposition.
@@ -93,6 +95,7 @@ npx ts-node generate.ts --benchmark-run "C:/path/to/retained-run" --version "ben
 npx ts-node generate.ts --iq ... --retain-root <dir>  # Live runners: a retained, sealed evidence package
 npx ts-node generate.ts --iq ... --no-retain         # Live runners: a development run, not retained
 npx ts-node generate.ts --iq ... --target-config <file>  # The configuration under test (IQ-033)
+npx ts-node generate.ts --iq ... --applicability-profile <file>  # The offered programs and optional capabilities, retained at creation
 npx ts-node generate.ts --oq ... --ta3-oq-plan <file>    # OQ suites 13 to 18 against the study a ta3-oq-plan/1 names
 npx ts-node generate.ts --oq ... --oq-suites 13-18       # Run only these OQ suites (1 to 12 go together)
 npx ts-node generate.ts --docs-only --platform-evidence <file>  # Platform summary (document 22) with the evidence a plan cites
@@ -504,12 +507,20 @@ copies of two documents a real EDC retained, which the ledger checks read.
 checkout: every non-late coverage table has a `CREATE TABLE`, the signature
 meanings (`DEVIATION_ESCALATION_POLICY_MEANING` among them) are the EDC's, the
 recipient role names are the ones O-2 resolves holders by (the EDC's auth-core
-`getRoleByName` and `expandRoleAliases`), the M-2 block checks the
+`getRoleByName` and `expandRoleAliases`), and the M-2 block checks the
 `edc-ta3-ledger/1` schema's required members and the EDC's synthetic ledger
-fixture, read by the OQ-237 checks, and two blocks fail by name until their
-items land: "W-1 not landed" (the coverage list must equal the `ta3: true`
-declarations of `INSPECTION_STORES`) and "O-7 not landed" (the CommandCenter
-deviation detection scorer and its reconstruction entry).
+fixture, read by the OQ-237 checks. W-1 and O-7 follow the offered configuration
+that `VALIDATION_APPLICABILITY_PROFILE` names (`validation-applicability-profile/1`).
+The W-1 core EDC block always runs: the flat deviation tables stay core stores and
+the native declares either no `ta3: true` store or the complete ordered inventory.
+The W-1 TA3 block requires the coverage list to equal the `ta3: true` declarations
+of `INSPECTION_STORES` whenever TA3 is offered. The O-7 block, whenever the optional
+reconstruction is offered, requires the CommandCenter scorer and reconstruction
+entry and an actual archived deviation detection run, named by
+`VALIDATION_O7_ARCHIVED_RUN`, whose import passes BENCHMARK-RECONSTRUCTION and
+PQT-001. A block the profile does not offer is skipped with a `NOT OFFERED`
+statement, never passed. Without a profile both blocks run and fail by name until
+their items land.
 
 ### OQ case registry and training evidence
 
@@ -882,6 +893,7 @@ IQ-005, IQ-006 and IQ-008 on the real trees.
 - **runners/pilot-evidence.ts**: the lab-to-endpoint pilot cases derived from a reconstructed pilot run, and what a pilot row records about each run file (`verify:package --run-dir`)
 - **runners/public-data-admission.ts**: the D-LE-14 declared-public-data admission rule, on the bytes of a run summary and its filed basis
 - **runners/summary-reading.ts**: the strict summary readers and the case outcome both derivations share
+- **runners/applicability-profile.ts**: the offered programs and optional program capabilities (W-1 required with TA3, O-7 optional), the strict `validation-applicability-profile/1` reader, and how a capability that is not offered is stated
 - **runners/evidence-package.ts**: retained packages: exclusive creation, inputs, sealing and verification
 - **contracts/**: the versioned JSON Schema contracts the framework produces (contracts/README.md)
 - **scripts/verify-package.ts**: `npm run verify:package`
@@ -980,8 +992,9 @@ among the cases not passed and the CLI exits nonzero. The PQ cases are synthetic
 engineering evidence, not clinical accuracy, independent validation or SURPASS
 attainment. `tests/pq-ta3.contract.test.ts` covers the dispatch and the
 derivation with a synthetic summary (`tests/fixtures/deviation-detection-summary.synthetic.json`)
-and a test stub of the CommandCenter entry; `npm run test:cross-repo` fails by
-name until O-7/cc lands that entry and its scorer.
+and a test stub of the CommandCenter entry; while O-7 is offered (or no profile is
+declared), `npm run test:cross-repo` fails by name until O-7/cc lands that entry and
+its scorer and an actual archived run reconstructs through them.
 
 `--p13-plan C:/qualification/p13-plan.json` attaches a scoped native P13 terminal
 record using three authenticated GETs and an explicit expected identity/census

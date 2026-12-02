@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://schemas.accuratrials.com/validation-framework/validation-applicability-profile/1",
+  "title": "validation-applicability-profile/1",
+  "description": "The product applicability profile of an offered configuration (PLAN-26 register: Program-specific dossier material, W-1 and O-7). It names the programs the configuration offers beyond the core EDC and disposes of every optional capability of those programs explicitly. Owner: accuratrail-validation-framework (runners/applicability-profile.ts parses it strictly). Producer: the product owner and validation lead, by hand, before the run. Consumers: the estate suite (VALIDATION_APPLICABILITY_PROFILE), the CLI (--applicability-profile, retained at package creation as inputs/applicability-profile.json) and the recipient editions. A capability that is not offered is reported as not offered, never as passed. An exclusion is only the SHA-256 of its controlled original: filing requires QA's independent eTMF approval of that original under validation-capability-exclusion-<capability> before execution began.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "programScope", "optionalCapabilities"],
+  "properties": {
+    "contract": { "const": "validation-applicability-profile/1" },
+    "programScope": {
+      "description": "The core EDC and the programs offered with it.",
+      "enum": ["edc", "edc-ta3", "edc-pilot", "edc-ta3-pilot"]
+    },
+    "optionalCapabilities": {
+      "description": "Exactly the optional capabilities of the selected programs, each offered or excluded. A selected TA3 program requires ta3-deviation-reconstruction (O-7); a scope without TA3 names none.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ta3-deviation-reconstruction": { "$ref": "#/definitions/disposition" }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "programScope": { "enum": ["edc-ta3", "edc-ta3-pilot"] } } },
+      "then": { "properties": { "optionalCapabilities": { "required": ["ta3-deviation-reconstruction"] } } },
+      "else": { "properties": { "optionalCapabilities": { "maxProperties": 0 } } }
+    }
+  ],
+  "definitions": {
+    "disposition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["disposition"],
+          "properties": { "disposition": { "const": "offered" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["disposition", "exclusionRecordSha256"],
+          "properties": {
+            "disposition": { "const": "excluded" },
+            "exclusionRecordSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        }
+      ]
+    }
+  }
+}

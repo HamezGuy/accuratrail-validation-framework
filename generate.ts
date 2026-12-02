@@ -13,6 +13,7 @@ import {
   sealPackage, syntheticBasis, DEVELOPMENT_RUN_NOTICE, PLATFORM_EVIDENCE_STATUSES, type EvidencePackage, type PackageInputSource,
 } from './runners/evidence-package';
 import type { PublicDataAdmission } from './runners/public-data-admission';
+import { PROGRAM_SCOPE_LABELS, readApplicabilityProfile } from './runners/applicability-profile';
 import { ALL_OQ_SUITES, OQ_CASE_IDS, parseOqSuiteSelection, type OqSuiteSelection } from './config/oq-case-registry';
 import { pilotSwitches } from './config/pilot-cases';
 
@@ -50,6 +51,8 @@ interface CliArgs {
   targetConfig?: string;
   approvedPlanReference?: string;
   controlledQualification?: string;
+  /** The validation-applicability-profile/1 of the offered configuration, retained at package creation. */
+  applicabilityProfile?: string;
   /** The ta3-oq-plan/1 the OQ suites 13 to 18 run from. */
   ta3OqPlan?: string;
   /** `--oq-suites`: the OQ suites to run; every suite when absent. */
@@ -148,6 +151,7 @@ function parseArgs(): CliArgs {
       case '--target-config':
       case '--qualification-plan-reference':
       case '--controlled-qualification':
+      case '--applicability-profile':
       case '--ta3-oq-plan':
       case '--platform-evidence':
       case '--platform-root': {
@@ -157,6 +161,7 @@ function parseArgs(): CliArgs {
         else if (arg === '--p13-plan') args.p13Plan = value;
         else if (arg === '--training-evidence') args.trainingEvidence = value;
         else if (arg === '--controlled-qualification') args.controlledQualification = value;
+        else if (arg === '--applicability-profile') args.applicabilityProfile = value;
         else if (arg === '--qualification-plan-reference') args.approvedPlanReference = value;
         else if (arg === '--target-config') args.targetConfig = value;
         else if (arg === '--ta3-oq-plan') args.ta3OqPlan = value;
@@ -372,6 +377,7 @@ function packageInputs(args: CliArgs): PackageInputSource[] {
   if (!args.docsOnly && args.benchmarkRun) inputs.push(...benchmarkRunInputs(args.benchmarkRun));
   if (args.controlledQualification) inputs.push({role:'controlled-qualification',file:args.controlledQualification});
   if (args.approvedPlanReference) inputs.push({role:'qualification-plan-reference',file:args.approvedPlanReference});
+  if (args.applicabilityProfile) inputs.push({ role: 'applicability-profile', file: args.applicabilityProfile });
   if (!args.docsOnly && args.targetConfig) inputs.push({ role: 'target-configuration', file: args.targetConfig });
   if (!args.docsOnly && args.ta3OqPlan) inputs.push({ role: 'ta3-oq-plan', file: args.ta3OqPlan });
   // The platform summary is a document, so its plan is read in every mode, documents runs included.
@@ -390,6 +396,11 @@ async function main(): Promise<void> {
     // Refused before anything runs: a declaration that breaks its contract or describes another target.
     const declared = checkTargetConfiguration(args.targetConfig, args.baseUrl as string);
     console.log(`Configuration under test: ${declared.file} (${declared.configuration.contract}, SHA-256 ${declared.sha256.slice(0, 12)})`);
+  }
+  if (args.applicabilityProfile) {
+    // Refused before anything runs: the offered programs and each optional capability's disposition, stated explicitly.
+    const declared = readApplicabilityProfile(args.applicabilityProfile);
+    console.log(`Applicability profile: ${declared.file} (${declared.profile.contract}, ${PROGRAM_SCOPE_LABELS[declared.profile.programScope]}, SHA-256 ${declared.sha256.slice(0, 12)})`);
   }
   if (!args.docsOnly && args.ta3OqPlan) {
     // Refused before anything runs: a plan that breaks its contract.

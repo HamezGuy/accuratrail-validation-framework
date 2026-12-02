@@ -9,6 +9,7 @@ import {assessChange,CHANGE_DOMAINS} from '../runners/continuing-qualification';
 import {main} from '../scripts/client-validation';
 import {releaseIdentityFromInputs,observeTargetVersion,releaseStamp,type ReleaseIdentity} from '../runners/release-identity';
 import {temporaryCheckout,temporaryDirectory} from './generated-documents';
+import {APPLICABILITY_PROFILE_REQUIRED,capabilityApplicability,parseApplicabilityProfile} from '../runners/applicability-profile';
 
 const secret = 'private-fixture-only@example.invalid';
 const project = '2d5dcd99-af80-4590-b134-35aa24fb2e84';
@@ -186,6 +187,25 @@ test('qualified release copies bind actual observations, dated configuration, wa
     return census;
   }};
   assert.equal((await checkFiling(pkg.dir,bytes,s,project,etmf,new Date(reviewedAt),reader)).originals.length,8);
+  // A TA3 dossier whose qualified configuration excludes O-7 files only with QA's prior approval of the exact exclusion original.
+  const exclusion=sha256('o7-exclusion-original'),profileBytes=documentBytes({contract:'validation-applicability-profile/1',programScope:'edc-ta3',
+    optionalCapabilities:{'ta3-deviation-reconstruction':{disposition:'excluded',exclusionRecordSha256:exclusion}}});
+  const profileReader:MasterReader={read:(dir,file)=>file==='inputs/applicability-profile.json'?profileBytes:reader.read(dir,file),verify:dir=>{
+    const report=reader.verify(dir),manifest=report.manifest!;
+    return {...report,manifest:{...manifest,inputs:[...manifest.inputs,{role:'applicability-profile',path:'inputs/applicability-profile.json',sha256:sha256(profileBytes),originalPath:'fixed'}],
+      files:[...manifest.files,{path:'22-platform-validation-summary.md',sha256:sha256('appendix'),bytes:8}]}};
+  }};
+  const ta3Selection:CopySelection={...s,programScope:'edc-ta3'},ta3Bytes=documentBytes(prepareCopy(pkg.dir,ta3Selection,profileReader));
+  const ta3Entries=[...entries.filter(e=>e.requirement.requirementId!=='validation-recipient-copy'),proposal('validation-recipient-copy',sha256(ta3Bytes))];
+  const ta3Filings:FilingReader={completeness:async()=>({...completeness(ta3Entries),originalChecks:[...completeness(ta3Entries).originalChecks,
+    ...(await etmf.completeness(project) as ReturnType<typeof completeness>).originalChecks.filter(r=>r.documentId.endsWith('Sha256'))]})};
+  const fileTa3=()=>checkFiling(pkg.dir,ta3Bytes,ta3Selection,project,ta3Filings,new Date(reviewedAt),profileReader);
+  await assert.rejects(fileTa3(),/policy requirement/);
+  ta3Entries.push(proposal('validation-capability-exclusion-ta3-deviation-reconstruction',exclusion,reviewedAt));
+  await assert.rejects(fileTa3(),/before execution began/);
+  ta3Entries[ta3Entries.length-1]=proposal('validation-capability-exclusion-ta3-deviation-reconstruction',exclusion,'2000-01-01T00:00:00.000Z');
+  assert.deepEqual((await fileTa3()).capabilityExclusions?.map(e=>[e.capability,e.finding,e.sha256]),[['ta3-deviation-reconstruction','O-7',exclusion]]);
+  assert.equal('capabilityExclusions' in await checkFiling(pkg.dir,bytes,s,project,etmf,new Date(reviewedAt),reader),false);
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,etmf,new Date('2090-07-01T00:00:00.000Z'),reader),/current controlled/);
   assert.throws(()=>prepareCopy(pkg.dir,{...s,deployment:{...deployment,clinicalDuty:'enforced'}},reader),/unbound/);
   await assert.rejects(checkFiling(pkg.dir,bytes,s,project,{completeness:async()=>completeness(entries)},new Date(reviewedAt),reader),/cited proof/);
@@ -273,6 +293,39 @@ test('scope selects the specified program denominators, package index and qualif
   assert.ok(pilot.index.some(i=>i.documentId==='23-pilot-validation-plan'));
   assert.ok(!edc.limitations.some(l=>/W-1|O-7/.test(l)));
   assert.ok(ta3.limitations.some(l=>/O-7/.test(l)));
+});
+
+test('the applicability profile disposes of each optional program capability explicitly, and a retained exclusion is reported not offered, never passed',t=>{
+  const schema=JSON.parse(fs.readFileSync(path.join(__dirname,'..','contracts','validation-applicability-profile-v1.schema.json'),'utf8'));
+  assert.deepEqual(schema.required,[...APPLICABILITY_PROFILE_REQUIRED]);
+  const exclusion=sha256('o7-exclusion-original');
+  const excluded={contract:'validation-applicability-profile/1',programScope:'edc-ta3',
+    optionalCapabilities:{'ta3-deviation-reconstruction':{disposition:'excluded',exclusionRecordSha256:exclusion}}};
+  assert.throws(()=>parseApplicabilityProfile({...excluded,optionalCapabilities:{}}),/offered or excluded explicitly/);
+  assert.throws(()=>parseApplicabilityProfile({...excluded,programScope:'edc'}),/not an optional capability of the edc scope/);
+  assert.throws(()=>parseApplicabilityProfile({...excluded,optionalCapabilities:{'ta3-deviation-reconstruction':{disposition:'excluded',exclusionRecordSha256:'placeholder'}}}),/exclusionRecordSha256/);
+  assert.throws(()=>parseApplicabilityProfile({...excluded,optionalCapabilities:{'ta3-deviation-reconstruction':{disposition:'offered',exclusionRecordSha256:exclusion}}}),/unknown member/);
+  assert.deepEqual(['ta3-inspection-inventory','ta3-deviation-reconstruction'].map(id=>capabilityApplicability(undefined,id as 'ta3-inspection-inventory').state),['required','required']);
+  const edcOnly=parseApplicabilityProfile({contract:'validation-applicability-profile/1',programScope:'edc',optionalCapabilities:{}});
+  assert.deepEqual(['ta3-inspection-inventory','ta3-deviation-reconstruction'].map(id=>capabilityApplicability(edcOnly,id as 'ta3-inspection-inventory').state),['not-offered','not-offered']);
+  const master=(profile:unknown)=>{
+    const root=temporaryDirectory(t,'validation-profile-'),file=path.join(root,'profile.json');
+    fs.writeFileSync(path.join(root,SYNTHETIC_ROOT_MARKER),'Synthetic test');
+    fs.writeFileSync(file,JSON.stringify(profile));
+    const pkg=createPackage({retainRoot:path.join(root,'runs','validation-packages'),version:'profile-label',executed:true,inputs:[{role:'applicability-profile',file}],
+      syntheticBasis:['synthetic-qualification'],frameworkCheckout:temporaryCheckout(t,'validation-profile-framework-')});
+    t.after(()=>setEvidenceMarking(undefined));
+    saveEvidence(pkg.dir,'oq',[{testCaseId:'OQ-032',timestamp:new Date().toISOString(),method:'GET',endpoint:'/fixture-only',responseStatus:200,responseBody:{},passed:true,notes:'Synthetic'}]);
+    sealPackage(pkg);
+    return pkg.dir;
+  };
+  const ta3=prepareCopy(master(excluded),{...selection,programScope:'edc-ta3'});
+  assert.equal(ta3.qualification.find(r=>r.category==='benchmark'),undefined,'the excluded O-7 cases are neither required nor counted');
+  assert.ok(ta3.limitations.some(l=>l.startsWith('O-7 ')&&l.includes('is not offered: excluded')&&l.includes(exclusion)&&l.includes('not a pass')),ta3.limitations.join('\n'));
+  assert.ok(ta3.limitations.includes('W-1 inspection inventory requires its release-bound suite 18 case and original-row evidence.'));
+  const core=master({contract:'validation-applicability-profile/1',programScope:'edc',optionalCapabilities:{}});
+  assert.throws(()=>prepareCopy(core,{...selection,programScope:'edc-ta3'}),/does not offer/);
+  assert.ok(prepareCopy(core,selection).limitations.filter(l=>/^(W-1|O-7) .* is not offered: the declared EDC only scope/.test(l)).length===2);
 });
 
 test('controlled qualification authority requires both exact independent signatures before start and separates the operator from QA', async()=>{

@@ -11,6 +11,7 @@ validator dependency is added.
 | --- | --- | --- | --- |
 | `validation-evidence-package/1` | `validation-evidence-package-v1.schema.json` | this framework, `runners/evidence-package.ts` (`sealPackage`) | `npm run verify:package`; the Intelligence Layer eTMF stores the filed `package-manifest.json` as an original without parsing it |
 | `validation-target-configuration/1` | `validation-target-configuration-v1.schema.json` | owner: this framework, `runners/target-configuration.ts`; producer: the operator, later the CommandCenter harness | IQ-033 (`runners/iq-runner.ts`); `createPackage`, which retains it as `inputs/target-configuration.json`; `sealPackage` and `npm run verify:package` (`configurationUnderTest`) |
+| `validation-applicability-profile/1` | `validation-applicability-profile-v1.schema.json` | owner: this framework, `runners/applicability-profile.ts`; producer: the product owner and validation lead, by hand, before the run | `npm run test:cross-repo` (`VALIDATION_APPLICABILITY_PROFILE`); `createPackage`, which retains it at creation as `inputs/applicability-profile.json`; the recipient editions (`runners/client-validation.ts`) |
 | `ta3-oq-plan/1` | `ta3-oq-plan-v1.schema.json` | owner: this framework, `runners/ta3-oq-plan.ts`; producer: the operator (VAL-1/validation-run step 0, every member read back from the stack) | the TA3 OQ suites 13 to 18 (`runners/oq-ta3-runner.ts`); `createPackage`, which retains it as `inputs/ta3-oq-plan.json` |
 | `platform-validation-evidence-plan/1` | `platform-validation-evidence-plan-v1.schema.json` | owner: this framework, `runners/platform-evidence-plan.ts`; producer: the operator (the validation lead, VAL-1/validation-run step 3) | `checkPlatformEvidencePlan` (`runners/evidence-package.ts`) and the platform summary (`generators/22-platform-validation-summary.ts`); `createPackage`, which retains it as `inputs/platform-evidence-plan.json` |
 | `platform-validation-summary/1` | `platform-validation-summary-v1.schema.json` | this framework, `generators/22-platform-validation-summary.ts` | CommandCenter W-5 readiness, when it is built (not yet) |
@@ -35,6 +36,20 @@ of the run, who filed it, in what role and when. An R2 run summary cites it by r
 signature and no code creates it. `validation-evidence-package/1` is unchanged: a package admitted under the basis keeps
 a byte copy as the listed file `evidence/public-data-basis.json`, and `npm run verify:package` recomputes the rule from the
 retained summary and basis bytes.
+
+## validation-applicability-profile/1
+
+The offered configuration of a qualification (`--applicability-profile <file>`; the estate suite reads
+`VALIDATION_APPLICABILITY_PROFILE`): `programScope` (`edc`, `edc-ta3`, `edc-pilot` or `edc-ta3-pilot`) and
+`optionalCapabilities`, which disposes of exactly the optional capabilities of the selected programs. A selected
+TA3 program requires `ta3-deviation-reconstruction` (O-7) as `{"disposition": "offered"}` or
+`{"disposition": "excluded", "exclusionRecordSha256": "<64 hex>"}`; a scope without TA3 names none. The TA3
+inspection inventory (W-1) is a required capability of the TA3 program, so it has no disposition: TA3 offered
+means W-1 needs its real native coverage. A capability the profile does not offer is reported as not offered, never
+as passed. The exclusion member is only the digest of the controlled exclusion original: a supplier or sponsor
+edition files only when QA approved that exact original under `validation-capability-exclusion-<capability>`
+before execution began. Without a profile every program capability is evaluated as offered. The package keeps the
+profile only when it is given at creation, so the offered scope is fixed before execution.
 
 ## validation-target-configuration/1
 

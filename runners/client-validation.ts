@@ -10,6 +10,8 @@ import { VALIDATION_PACKAGE_REQUIREMENT } from '../generators/helpers/tmf-filing
 import { canonicalJson, isRecord, requireEvidenceResults, strictObject } from './evidence-capture';
 import { parseQualificationPlanReference, verifyPackage, type PackageVerification, type PackageManifest } from './evidence-package';
 import { SHA256_HEX, observedComponentTuple, releaseStamp } from './release-identity';
+import { capabilityApplicability, capabilityExclusionRequirement, isProgramScope, notOfferedStatement, parseApplicabilityProfile, PROGRAM_CAPABILITIES,
+  PROGRAM_SCOPE_LABELS, scopeIncludes, scopePrograms, type ApplicabilityProfile, type ProgramScope } from './applicability-profile';
 
 /** The integrity verifier and original bytes must address the same retained master. */
 export interface MasterReader {
@@ -53,7 +55,7 @@ export interface CopySelection {
   deployment?: DeploymentReadback;
   cleanup?: {contract:'qualification-cleanup/1';projectId:string;packageId:string;parentManifestSha256:string;authorizationSha256:string;
     releaseIdentityHash:string;approvedPlanSha256:string;observedAt:string;reconciliationOriginalSha256:string;disposition:'reconciled'};
-  programScope?: 'edc'|'edc-ta3'|'edc-pilot'|'edc-ta3-pilot';
+  programScope?: ProgramScope;
 }
 export function parseSelection(raw: unknown): CopySelection {
   const v = strictObject(raw, 'Copy selection', ['editionId','recipientId','preparedAt','reviewDueAt','audience','predecessorSha256'], ['controlledOriginals','deployment','programScope','cleanup']);
@@ -61,7 +63,7 @@ export function parseSelection(raw: unknown): CopySelection {
     && instant(v.preparedAt) && instant(v.reviewDueAt) && v.preparedAt < v.reviewDueAt
     && EDITION_TYPES.some(t => t === v.audience) && (v.predecessorSha256 === null || typeof v.predecessorSha256 === 'string'
     && SHA256_HEX.test(v.predecessorSha256)), 'Invalid recipient, edition, classification, predecessor or review dates.');
-  requireFact(v.programScope===undefined || ['edc','edc-ta3','edc-pilot','edc-ta3-pilot'].includes(String(v.programScope)),'Invalid program scope.');
+  requireFact(v.programScope===undefined || isProgramScope(v.programScope),'Invalid program scope.');
   if (v.controlledOriginals !== undefined) {
     const pins = strictObject(v.controlledOriginals, 'Controlled original pins', [], originalIds);
     requireFact(Object.values(pins).every(value => typeof value === 'string' && SHA256_HEX.test(value)), 'Invalid controlled original digest.');
@@ -97,6 +99,15 @@ const trace = PART11_MAPPINGS.find(mapping => mapping.section === '11.10(b)')!;
 const controlledIndex = ['01-applicability-assessment','02-validation-plan','03-user-requirements-spec','04-functional-requirements-spec',
   '05-risk-assessment','06-traceability-matrix','07-iq-protocol','08-oq-protocol','09-pq-protocol','10-deviation-log','11-capa-records',
   '12-validation-summary','13-sop-gap-analysis','15-training-matrix','16-release-gate-checklist'];
+/** The offered configuration the master retained at creation (inputs/applicability-profile.json), read from its original bytes. */
+function retainedProfile(reader: MasterReader, directory: string, manifest: PackageManifest): ApplicabilityProfile | undefined {
+  const refs = manifest.inputs.filter(input => input.role === 'applicability-profile');
+  if (!refs.length) return undefined;
+  requireFact(refs.length === 1, 'Ambiguous retained applicability profile.');
+  const bytes = reader.read(directory, refs[0].path);
+  requireFact(sha256(bytes) === refs[0].sha256, 'Retained applicability profile changed since master verification.');
+  return parseApplicabilityProfile(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,'')), 'Retained applicability profile');
+}
 /** Start from explicitly transferable fields. Raw originals, run labels and operator-supplied prose stay in the master. */
 export function prepareCopy(directory: string, selection: CopySelection, reader: MasterReader = retainedMaster) {
   const copy = parseSelection(selection);
@@ -109,10 +120,17 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
     if (release?.components.api.kind === 'image-id') requireFact(release.components.api.identity === 'sha256:' + copy.deployment.apiImageSha256,
       'Deployed API image contradicts the release identity.');
   }
+  // A retained profile fixes what the qualified configuration offers: an edition cannot select more, and a capability
+  // it does not offer is stated not offered rather than counted. Without one, every program capability stays required.
+  const profile = retainedProfile(reader, directory, manifest);
+  if (profile && copy.programScope) requireFact(scopePrograms(copy.programScope).every(program => scopeIncludes(profile.programScope, program)),
+    'The edition selects a program the qualified configuration does not offer.');
+  const ta3Inventory = capabilityApplicability(profile, 'ta3-inspection-inventory');
+  const ta3Reconstruction = capabilityApplicability(profile, 'ta3-deviation-reconstruction');
   const exampleId = trace.testCaseIds[0];
   const samples: { runnerOutcome: 'passed'|'failed'|'pending'; originalRecordSha256: string }[] = [];
   const ta3Oq = new Set<string>(TA3_OQ_CASES.map(c=>c.id));
-  const imports = [...(copy.programScope?.includes('ta3') ? TA3_PQ_CASES.map(c=>c.id) : []),
+  const imports = [...(copy.programScope?.includes('ta3') && ta3Reconstruction.state==='required' ? TA3_PQ_CASES.map(c=>c.id) : []),
     ...(copy.programScope?.includes('pilot') ? PILOT_PQ_CASES.map(c=>c.id) : [])];
   const expectedCases = (category:typeof manifest.categories[number]['category']) => {
     if (category==='benchmark' && copy.programScope) return imports;
@@ -163,9 +181,12 @@ export function prepareCopy(directory: string, selection: CopySelection, reader:
     if (copy.deployment.clinicalDuty !== 'enforced' || copy.deployment.importedStudyDuty !== 'enforced') holds.push('Universal clinical duty enforcement cannot be concluded for this scope. Review the controlled waivers, import exemptions and procedures.');
   }
   const inventory = manifest.configurationUnderTest?.flags.INSPECTION_COPY_TA3_INVENTORY;
-  if (copy.programScope===undefined || copy.programScope.includes('ta3')) holds.push(inventory === false ? 'W-1 inspection inventory declared disabled. QA confirms the scope exclusion.'
+  const ta3Edition = copy.programScope===undefined || copy.programScope.includes('ta3');
+  if (ta3Edition) holds.push(ta3Inventory.state==='not-offered' ? notOfferedStatement(ta3Inventory)
+    : inventory === false ? 'W-1 inspection inventory declared disabled. QA confirms the scope exclusion.'
     : 'W-1 inspection inventory requires its release-bound suite 18 case and original-row evidence.');
-  if (copy.programScope===undefined || copy.programScope.includes('ta3')) holds.push('O-7 deviation performance claims require the retained scorer, reconstruction and PQT-001 through PQT-006; QA determines applicability.');
+  if (ta3Edition) holds.push(ta3Reconstruction.state==='not-offered' ? notOfferedStatement(ta3Reconstruction)
+    : 'O-7 deviation performance claims require the retained scorer, reconstruction and PQT-001 through PQT-006; QA determines applicability.');
   for (const category of ['iq','oq','pq',...(imports.length?['benchmark']:[])] as const) {
     const run = qualification.find(c => c.category === category);
     if (!run || !run.total || run.failed || run.pending || run.missingCases) holds.push(category.toUpperCase() + ' requires case reconciliation and controlled disposition');
@@ -195,7 +216,7 @@ export function readableCopy(copy: RecipientEdition | ArchivedV1): Buffer {
   const lines = [heading, '', (synthetic ? copy.product : copy.classification) + ' · ' + s.audience, '',
     '| Edition | Recipient reference | Prepared (UTC) | Review due (UTC) |',
     '|---|---|---|---|', `| ${s.editionId} | ${s.recipientId} | ${s.preparedAt} | ${s.reviewDueAt} |`, '',
-    ...(s.programScope ? ['Selected program scope: '+({'edc':'EDC only','edc-ta3':'EDC and TA3','edc-pilot':'EDC and pilot','edc-ta3-pilot':'EDC, TA3 and pilot'})[s.programScope]+'.',''] : []),
+    ...(s.programScope ? ['Selected program scope: '+PROGRAM_SCOPE_LABELS[s.programScope]+'.',''] : []),
     copy.intendedUse, '', '**Release identity SHA-256** ' + (copy.parent.releaseIdentityHash ?? 'Unconfirmed'),
     '', '**Sealed parent manifest SHA-256** ' + copy.parent.manifestSha256,
     '', '**Package SHA-256** ' + copy.parent.packageHash,
@@ -360,6 +381,7 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
     'eTMF readback does not match the selected project and policy.');
   const {manifest,runOfRecord} = verifiedMaster(master,directory);
   let controlledOperator: string | undefined;
+  const exclusions: {capability: string; finding: string; sha256: string; approval: ReturnType<typeof signedAssignment>}[] = [];
   if (selection.audience !== 'prospect-overview') {
     requireFact(!manifest.synthetic && manifest.executed && runOfRecord && manifest.executor && observedComponentTuple(manifest.releaseUnderTest) === 'matched'
       && manifest.target?.observedAt && manifest.configurationUnderTest && !manifest.configurationUnderTest.mismatches.length, 'Release and study dossiers require a selected run of record.');
@@ -369,6 +391,16 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
     if (selection.programScope.includes('ta3') || selection.programScope.includes('pilot')) {
       requireFact(checked.copy.index.filter(i=>i.documentId.startsWith('22-') || i.documentId.startsWith('23-')).every(i=>i.originalSha256),
         'The selected program has no retained appendix.');
+    }
+    // An excluded optional capability of a selected program closes only with QA's independent approval of the exact
+    // exclusion original before execution began; its digest in the profile alone is a placeholder.
+    const profile = retainedProfile(master, directory, manifest);
+    for (const capability of PROGRAM_CAPABILITIES) {
+      const applicability = capabilityApplicability(profile, capability.id);
+      if (applicability.state !== 'not-offered' || applicability.basis !== 'excluded' || !scopeIncludes(selection.programScope, capability.program)) continue;
+      const approval = signedAssignment(census, capabilityExclusionRequirement(capability.id), applicability.exclusionRecordSha256);
+      requireFact(approval.reviewedAt < new Date(manifest.createdAt).toISOString(), 'An optional capability exclusion must be independently approved before execution began.');
+      exclusions.push({capability: capability.id, finding: capability.finding, sha256: applicability.exclusionRecordSha256, approval});
     }
     const authorization=manifest.inputs.find(i=>i.role==='controlled-qualification');
     if (authorization) {
@@ -419,6 +451,6 @@ export async function checkFiling(directory: string, bytes: Buffer, selection: C
   }
   return {contract: 'validation-disclosure-readback/1', status: deliveryProof ? 'controlled-delivery-record-verified' : 'signed-assignments-verified', projectId,
     parentManifestSha256: checked.copy.parent.manifestSha256, recipientCopySha256: checked.sha256,
-    recipientId: selection.recipientId, editionId: selection.editionId, parentApproval, editionApproval, originals, checkedAt: now.toISOString(),
-    delivery: deliveryProof};
+    recipientId: selection.recipientId, editionId: selection.editionId, parentApproval, editionApproval, originals,
+    ...(exclusions.length ? {capabilityExclusions: exclusions} : {}), checkedAt: now.toISOString(), delivery: deliveryProof};
 }

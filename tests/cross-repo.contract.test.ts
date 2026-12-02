@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -9,20 +9,33 @@ import { fork, spawnSync } from 'node:child_process';
 import { defaultPlatformRoot, defaultWorkspaceRoot, resolveFrontendRoot, resolveLibreclinicaApiRoot, resolveTrainingModuleRoot } from '../collectors/workspace-paths';
 import { buildPlatformSummary } from '../generators/22-platform-validation-summary';
 import { SYSTEM_INFO } from '../config/system-info';
-import { TA3_INSPECTION_COVERAGE } from '../config/ta3-inspection-coverage';
+import { FLAT_DEVIATION_TABLES, TA3_INSPECTION_COVERAGE } from '../config/ta3-inspection-coverage';
+import { capabilityApplicability, notOfferedStatement, readApplicabilityProfile, type ProgramCapabilityId } from '../runners/applicability-profile';
 import { checkDeadSettings, checkSoftwareInstallation, checkVendoredReceipts, declaredMajor, run as runIq, SHARED_TYPES_VERIFIER } from '../runners/iq-runner';
 import { currentReleaseIdentity, observedComponentTuple, observeTargetVersion, releaseIdentityFromInputs, setReleaseIdentity } from '../runners/release-identity';
 import { EDC_SIGNATURE_MEANINGS, RECIPIENT_ROLE_NAMES, ta3LedgerProblems, TA3_LEDGER_REQUIRED } from '../runners/oq-ta3-runner';
 import { RECIPIENT_ROLES } from '../runners/ta3-oq-plan';
-import { DEVIATION_MACHINE_CLASSES, DEVIATION_RECONSTRUCTION_ENTRY, TA3_PQ_CASES } from '../config/ta3-pq-cases';
+import { DEVIATION_DETECTION_CONTRACT, DEVIATION_MACHINE_CLASSES, DEVIATION_RECONSTRUCTION_ENTRY, TA3_PQ_CASES } from '../config/ta3-pq-cases';
 import { importBenchmarkEvidence } from '../runners/benchmark-evidence';
 import { loadRunnerEvidence, mappedCaseState } from '../generators/helpers/evidence-linker';
 import { temporaryDirectory } from './generated-documents';
 
 // Checks against sibling checkouts of the estate (npm run test:cross-repo). A
-// missing sibling file fails the check and names its path; nothing is skipped.
+// missing sibling file fails the check and names its path. The only skip is a
+// program capability the declared applicability profile does not offer: the skip
+// names it not offered, which is never a pass.
 
 const root = path.resolve(__dirname, '..');
+
+/** The offered configuration: VALIDATION_APPLICABILITY_PROFILE names a validation-applicability-profile/1 file
+ * (runners/applicability-profile.ts). Without one, every program capability is evaluated as offered (fail closed). */
+function offered(t: TestContext, id: ProgramCapabilityId): boolean {
+  const file = process.env.VALIDATION_APPLICABILITY_PROFILE;
+  const applicability = capabilityApplicability(file ? readApplicabilityProfile(file).profile : undefined, id);
+  if (applicability.state === 'required') return true;
+  t.skip(`NOT OFFERED: ${notOfferedStatement(applicability)}`);
+  return false;
+}
 const PACKAGE = '@accura-trial/shared-types';
 
 function sibling(file: string): Buffer {
@@ -163,8 +176,9 @@ test('on the real trees IQ-034 lists the dead production settings of map/repo-ru
   assert.match(receipts.notes, /@accura-trial\/interop-middleware: no receipt .*accura-trial-interop-middleware-0\.3\.0\.[0-9a-f]{16}\.tgz\.json/);
 });
 
-// The TA3 OQ suites against the EDC checkout (VAL-1/validation-oq, spec P20 4.5). The W-1 and M-2
-// blocks fail by name until those items land, so the coordinator sees what is missing.
+// The TA3 OQ suites against the EDC checkout (VAL-1/validation-oq, spec P20 4.5). The M-2 block, and the W-1
+// TA3 profile block whenever TA3 is offered, fail by name until those items land, so the coordinator sees what is
+// missing. The W-1 core EDC profile block holds the native to no partial TA3 claim.
 
 /** The tables the EDC's src creates (CREATE TABLE, with or without IF NOT EXISTS), read with git grep over tracked files. */
 function edcCreatedTables(edc: string): Set<string> {
@@ -213,20 +227,44 @@ test('native deviation and action evidence predicates isolate sibling studies an
   });
 });
 
-test('W-1: native runtime declares the ordered TA3 inspection inventory and segmented-only tables', () => {
-  const { stores } = inspectionProbe();
-  const declared = stores.filter(entry => entry.ta3);
+/** What a TA3 inventory claim must be (P17 2.2.1): the 39 core tables in their fixed order, then only enumerated late
+ * tables, each once, with exactly the two segmented-only tables marked. */
+function ta3InventoryProblems(declared: NativeInspectionProbe['stores']): string[] {
   const names = declared.map(entry => entry.table);
   const core = TA3_INSPECTION_COVERAGE.filter(entry => !entry.late).map(entry => entry.table);
   const late = TA3_INSPECTION_COVERAGE.filter(entry => entry.late).map(entry => entry.table);
+  const problems: string[] = [];
   const missing = core.filter(table => !names.includes(table));
-  assert.equal(missing.length, 0,
-    `W-1: ${declared.length} of ${stores.length} native registrations declare TA3. Required core tables missing (${missing.length}/${core.length}): ${missing.join(', ')}`);
-  assert.deepEqual(names.slice(0, core.length), core, 'P17 2.2.1 declares the core inventory in its fixed order');
-  assert.equal(new Set(names).size, names.length, 'every TA3 table must appear once');
-  assert.deepEqual(names.slice(core.length).filter(table => !late.includes(table)), [], 'every additional table is an enumerated late store');
-  assert.deepEqual(declared.filter(entry => entry.segmentedOnly).map(entry => entry.table),
-    TA3_INSPECTION_COVERAGE.filter(entry => entry.segmentedOnly).map(entry => entry.table));
+  if (missing.length) problems.push(`required core tables missing (${missing.length}/${core.length}): ${missing.join(', ')}`);
+  else if (names.slice(0, core.length).join() !== core.join()) problems.push('P17 2.2.1 declares the core inventory in its fixed order');
+  if (new Set(names).size !== names.length) problems.push('every TA3 table must appear once');
+  const unexpected = names.slice(core.length).filter(table => !late.includes(table));
+  if (unexpected.length) problems.push(`additional tables that are not enumerated late stores: ${unexpected.join(', ')}`);
+  const segmented = declared.filter(entry => entry.segmentedOnly).map(entry => entry.table).join();
+  if (segmented !== TA3_INSPECTION_COVERAGE.filter(entry => entry.segmentedOnly).map(entry => entry.table).join()) {
+    problems.push(`segmented-only tables are ${segmented || 'none'}`);
+  }
+  return problems;
+}
+
+test('W-1 core EDC profile: the native stores keep the flat deviation tables as core stores and claim no partial TA3 inventory', () => {
+  // The core EDC supplier scope neither claims nor is judged on the TA3 tables. A TA3 claim the native makes anyway
+  // must be the whole ordered inventory, never a partial one.
+  const { stores } = inspectionProbe();
+  for (const table of FLAT_DEVIATION_TABLES) {
+    const store = stores.find(entry => entry.table === table);
+    assert.ok(store && !store.ta3 && !store.segmentedOnly, `${table} is a core, flat inspection store`);
+  }
+  const declared = stores.filter(entry => entry.ta3);
+  assert.deepEqual(declared.length ? ta3InventoryProblems(declared) : [], [],
+    `the native declares ${declared.length} TA3 stores, which is neither none nor the complete inventory`);
+});
+
+test('W-1 TA3 profile: native runtime declares the ordered TA3 inspection inventory and segmented-only tables', t => {
+  if (!offered(t, 'ta3-inspection-inventory')) return;
+  const { stores } = inspectionProbe();
+  const declared = stores.filter(entry => entry.ta3);
+  assert.deepEqual(ta3InventoryProblems(declared), [], `W-1: ${declared.length} of ${stores.length} native registrations declare TA3`);
 });
 
 test('M-2: edc-ta3-ledger/1 requires the members OQ-237 checks, and the EDC\'s synthetic ledger passes those checks', () => {
@@ -278,8 +316,9 @@ test('the escalation recipient role names are the ones O-2 resolves holders by, 
   }
 });
 
-// The PQ tied to the O-7 run (VAL-1/validation-pq, spec P20 3.5 and 4.7). The O-7 block fails by name until
-// O-7/cc lands its scorer and reconstruction entry; then the real-bytes import fixture of spec 4.7 is due.
+// The PQ tied to the O-7 run (VAL-1/validation-pq, spec P20 3.5 and 4.7). O-7 is an optional TA3 capability: an
+// offered O-7 fails by name until O-7/cc lands its scorer and reconstruction entry and an actual archived run
+// (VALIDATION_O7_ARCHIVED_RUN) reconstructs through them; an excluded one is skipped as not offered.
 
 test('the ten machine classes PQT-003 requires are, in order, the EDC\'s vendored DeviationLogic kinds', () => {
   const edc = resolveLibreclinicaApiRoot(defaultWorkspaceRoot());
@@ -317,12 +356,27 @@ test('O-7 import with actual CommandCenter and summary-only input withholds reco
   assert.ok(metrics.equals(fs.readFileSync(path.join(runDir, 'metrics.json'))));
 });
 
-test('O-7: the CommandCenter checkout holds the deviation detection scorer and its reconstruction entry', () => {
+test('O-7: an offered archived deviation reconstruction has its CommandCenter scorer and entry, and an actual archived run reconstructs', async t => {
+  if (!offered(t, 'ta3-deviation-reconstruction')) return;
   const cc = path.join(defaultPlatformRoot(), 'CommandCenter');
   sibling(path.join(cc, 'package.json'));
   const entries = ['synthetic-trial/surpass/deviations/score-detection.mjs', DEVIATION_RECONSTRUCTION_ENTRY];
   const missing = entries.filter(file => !fs.statSync(path.join(cc, ...file.split('/')), { throwIfNoEntry: false })?.isFile());
   assert.deepEqual(missing, [], `O-7: the P09 8.3 producer entries missing from ${cc} are ${missing.join(', ')}`);
+  // The offered path needs actual archived input through the commissioned reader. This framework's synthetic
+  // fixtures and a summary-only input cannot stand in for it.
+  const archived = process.env.VALIDATION_O7_ARCHIVED_RUN;
+  assert.ok(archived, 'O-7 is offered: name the retained archived deviation detection run (run-summary.json and metrics.json) in VALIDATION_O7_ARCHIVED_RUN');
+  const runDir = path.resolve(archived);
+  const inFramework = path.relative(root, runDir);
+  assert.ok(inFramework.startsWith('..') || path.isAbsolute(inFramework), `O-7: ${runDir} lies in this framework checkout; name the retained archived run`);
+  const results = await importBenchmarkEvidence(temporaryDirectory(t, 'accura-o7-archived-'), { runDir, commandCenterRoot: cc, pilotImport: false });
+  const row = (id: string) => results.find(entry => entry.testCaseId === id);
+  const reconstruction = row('BENCHMARK-RECONSTRUCTION');
+  const body = reconstruction?.responseBody as Record<string, unknown> | undefined;
+  assert.equal(body?.summaryContract, DEVIATION_DETECTION_CONTRACT, `O-7: ${runDir} is not a deviation detection run`);
+  assert.equal(reconstruction?.passed, true, `O-7: ${JSON.stringify(body?.error ?? null)}`);
+  assert.equal(row('PQT-001')?.passed, true, row('PQT-001')?.notes);
 });
 
 // The platform inventory against the sibling heads (VAL-1/validation-platform, spec P20 4.4). A statement that

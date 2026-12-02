@@ -227,7 +227,8 @@
             "training-evidence",
             "benchmark-run-summary",
             "benchmark-metrics",
-            "target-configuration"
+            "target-configuration",
+            "applicability-profile"
           ]
         },
         "path": { "description": "inputs/<role>.json", "type": "string", "pattern": "^inputs/[a-z0-9-]+\\.json$" },
