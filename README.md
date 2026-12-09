@@ -276,7 +276,9 @@ key as a whole string literal (the form helpers that read `process.env[name]`
 take), or when the Node.js runtime or the AWS SDK reads it. Each dead key is
 listed with the file and line that set it, and with the name the code reads
 instead where one is known; the case fails while any exists (today, among
-others, `STRICT_VALIDATION_RULE_SIGNATURES` and the four `BACKUP_` keys).
+others, the four `BACKUP_` keys). A key named only in a comment is not set:
+`STRICT_VALIDATION_RULE_SIGNATURES`, which libreclinicaapi `84cf4e20` stopped
+setting, is no longer listed.
 IQ-035 checks every `file:vendor/*.tgz` dependency of the API against the
 receipt beside its archive (package, file name, byte count, SHA-256 and
 integrity) and the lockfile's integrity; the interop archive, which has no

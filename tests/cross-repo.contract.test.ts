@@ -162,6 +162,8 @@ test('served native API image observation flows into IQ-036 and leaves unobserve
 test('on the real trees IQ-034 lists the dead production settings of map/repo-runtime.md 5.4 and IQ-035 verifies every vendored receipt', () => {
   // IQ-034 lists open EDC defects (RT-20); when the EDC fixes one, update this block. F17-09 (the interop archive had no
   // receipt) was fixed at libreclinicaapi 07be4a02: both interop 0.3.0 archives carry byte-reproduced receipts.
+  // libreclinicaapi 84cf4e20 (PLAN-26 S-09) stopped setting STRICT_VALIDATION_RULE_SIGNATURES and names it only in a
+  // comment, so IQ-034 must no longer list it.
   const workspace = defaultWorkspaceRoot();
   const edc = resolveLibreclinicaApiRoot(workspace);
   sibling(path.join(edc, '.env.production.example'));
@@ -169,9 +171,10 @@ test('on the real trees IQ-034 lists the dead production settings of map/repo-ru
   const dead = checkDeadSettings(edc, resolveFrontendRoot(workspace), workspace);
   assert.equal(dead.passed, false, dead.notes);
   const keys = (dead.responseBody as { deadKeys: Array<{ key: string }> }).deadKeys.map(entry => entry.key);
-  for (const key of ['STRICT_VALIDATION_RULE_SIGNATURES', 'BACKUP_ENABLED', 'BACKUP_SCHEDULE', 'BACKUP_RETENTION_DAYS', 'BACKUP_S3_BUCKET']) {
+  for (const key of ['BACKUP_ENABLED', 'BACKUP_SCHEDULE', 'BACKUP_RETENTION_DAYS', 'BACKUP_S3_BUCKET']) {
     assert.ok(keys.includes(key), `IQ-034 lists ${key}: ${dead.notes}`);
   }
+  assert.ok(!keys.includes('STRICT_VALIDATION_RULE_SIGNATURES'), `IQ-034 lists a setting the EDC example no longer sets: ${dead.notes}`);
   const receipts = checkVendoredReceipts(edc);
   assert.equal(receipts.passed, true, receipts.notes);
   assert.doesNotMatch(receipts.notes, /no receipt/);
