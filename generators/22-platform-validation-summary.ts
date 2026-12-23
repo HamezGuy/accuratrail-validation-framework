@@ -229,7 +229,7 @@ function gitState(repository: string): { head: string | null; dirty: boolean | n
     if (path.resolve(top).toLowerCase() !== path.resolve(repository).toLowerCase()) return { head: null, dirty: null };
     const head = git('rev-parse', 'HEAD').trim();
     if (!GIT_COMMIT.test(head)) return { head: null, dirty: null };
-    return { head, dirty: git('status', '--porcelain', '--untracked-files=no').trim().length > 0 };
+    return { head, dirty: git('--no-optional-locks', 'status', '--porcelain', '--untracked-files=no').trim().length > 0 };
   } catch {
     return { head: null, dirty: null };
   }
@@ -477,6 +477,7 @@ function evidenceCell(evidence: EvidenceRow[]): string {
 }
 
 function gapCell(gaps: GapRow[]): string {
+  if (!gaps.length) return 'none recorded';
   const probed = gaps.filter(gap => gap.probe).length;
   return `${gaps.length} (${probed} probed, ${gaps.length - probed} stated)`;
 }
@@ -504,6 +505,7 @@ function systemDetail(system: SystemRow): string {
       row.kind, code(row.path), row.sha256, row.synthetic ? 'yes' : 'no', row.status, `${row.detail}${row.note ? ` (${row.note})` : ''}`,
     ])) + '\n'
     : 'No evidence is cited for this system.\n\n';
+  if (!system.gaps.length) return `${content}**Gaps:** none recorded in the inventory.\n\n`;
   content += '**Gaps:**\n\n';
   content += markdownTable(['Gap', 'Plan item', 'Probe', 'Text'], system.gaps.map(gap => [
     gap.id, gap.item,
@@ -528,7 +530,7 @@ export function renderPlatformSummary(summary: PlatformValidationSummary): strin
 
   content += section(2, 'Purpose');
   content += `This summary lists every computerised system a TA3 use relies on, with the evidence the platform evidence plan cites `
-    + 'for it, each entry checked by hash, or its explicit gap with the plan item that closes it. It carries data, not verdicts: '
+    + 'for it, each entry checked by hash, and its known gaps with the plan item that closes each. It carries data, not verdicts: '
     + 'each statement is quoted from the repository\'s current bytes with the file\'s SHA-256 and line, a probe shows whether the code '
     + 'still shows its gap, and no system is reported qualified. Approval is a person\'s act recorded in the eTMF (TMF-FILING.md).\n\n';
   content += markdownTable(['Field', 'Value'], [
@@ -539,12 +541,13 @@ export function renderPlatformSummary(summary: PlatformValidationSummary): strin
     ['Framework commit', `${summary.framework.commit ?? 'not read'} (tracked changes: ${yesNo(summary.framework.dirty)})`],
     ['Evidence plan', summary.evidencePlan
       ? `${code(summary.evidencePlan.path)}, SHA-256 ${summary.evidencePlan.sha256}, prepared by ${summary.evidencePlan.preparedBy}`
-      : 'none: no evidence is cited, so every system shows its gap'],
+      : 'none: no evidence is cited, so the status of every system is Gap'],
   ]);
   content += '\n';
   content += hr();
 
   content += section(2, 'System Table');
+  content += 'The status Gap says that no evidence is cited for the system, or that none of it verified. The Gaps column counts the known gaps of the inventory.\n\n';
   content += markdownTable(['System', 'Repository', 'HEAD', 'Tracked changes', 'Statement', 'Evidence', 'Gaps', 'Status'],
     summary.systems.map(system => [
       `${system.name} (${system.id})`, system.repo ?? 'not found', short(system.head), yesNo(system.dirty), statementCell(system.statement),

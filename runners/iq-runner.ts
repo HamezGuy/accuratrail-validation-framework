@@ -170,7 +170,6 @@ export const RUNTIME_READERS: Readonly<Record<string, string>> = {
 const READ_UNDER_ANOTHER_NAME: Readonly<Record<string, string>> = {
   BACKUP_ENABLED: 'BACKUP_SCHEDULER_ENABLED',
   BACKUP_S3_BUCKET: 'AWS_S3_BUCKET',
-  SOAP_URL: 'LIBRECLINICA_SOAP_URL',
   EMAIL_FROM: 'SMTP_FROM_EMAIL',
   LIBRECLINICA_DB_POOL_MAX: 'LIBRECLINICA_DB_MAX_CONNECTIONS',
 };
@@ -1082,7 +1081,7 @@ export async function run(
   } catch (err: unknown) {
     results.push({
       testCaseId: 'IQ-002', timestamp: ts(),
-      endpoint: 'GET /api/auth/me', method: 'GET', responseStatus: 0,
+      endpoint: 'GET /api/users', method: 'GET', responseStatus: 0,
       responseBody: { error: err instanceof Error ? err.message : String(err) },
       passed: false, notes: `Auth-required check failed: ${err instanceof Error ? err.message : 'unknown'}`,
     });

@@ -10,17 +10,17 @@ import type { EvidenceCategory } from '../runners/evidence-capture';
  * repository through collectors/workspace-paths.ts (no path is built here),
  * quotes each statement from the current bytes with the file's SHA-256 and line,
  * and evaluates the probes. A `contains` probe keeps its gap open while the
- * literal is present, an `absent` probe while it is absent; a gap without a
- * probe is stated and re-verified at review. Nothing here is a verdict: the
- * summary never reports a system "qualified".
+ * literal is present, an `absent` probe while it is absent. A gap that a file
+ * can show has a probe; any other gap is stated, and re-verified at review. A
+ * closed gap is removed here. Nothing here is a verdict: the summary never
+ * reports a system "qualified".
  *
- * The literals were read at the heads of 2026-10-24 (PLATFORM_INVENTORY_VERSION).
- * tests/cross-repo.contract.test.ts reads them at the sibling heads and fails
- * when a statement moves or a probe stops matching, which forces an update here.
+ * tests/cross-repo.contract.test.ts reads the literals at the sibling heads and
+ * fails when a statement moves or a probe stops matching, which forces an update here.
  */
 
-/** The date the statements and probes below were last read at the repository heads. */
-export const PLATFORM_INVENTORY_VERSION = '2026-10-24';
+/** The date the statements, probes and stated gaps below were last read at the repository heads. */
+export const PLATFORM_INVENTORY_VERSION = '2026-12-22';
 
 /** The EDC workspace under the platform root (the folder holding this framework). */
 export const EDC_WORKSPACE_CANDIDATES = ['EDCProject'] as const;
@@ -55,6 +55,7 @@ export interface InventoryGap {
   text: string;
   /** The plan item that closes it. */
   item: string;
+  /** Left out only for a gap that no file can show: work that people do, or a state kept outside the repositories. */
   probe?: GapProbe;
 }
 
@@ -82,6 +83,13 @@ export interface PlatformSystem {
   gaps: readonly InventoryGap[];
 }
 
+/** Listed at each system that installs this build. */
+const EARLIER_SHARED_TYPES = {
+  id: 'earlier-shared-types-build', item: 'N-STCONVERGE',
+  text: 'Installs the shared types in version 0.2.0 (build d6fa4d52208d5be0), while the auth package compiles against 0.3.0',
+  probe: { file: 'package.json', rule: 'contains', literal: '"file:vendor/accura-trial-shared-types-0.2.0.d6fa4d52208d5be0.tgz"' },
+} as const satisfies InventoryGap;
+
 /** The fourteen systems, in the order the summary lists them. */
 export const PLATFORM_SYSTEMS = [
   {
@@ -98,7 +106,9 @@ export const PLATFORM_SYSTEMS = [
         text: 'Retained TA3 documents are written to container disk; the PostgreSQL copy of their bytes is off in the production profile',
         probe: { file: '.env.production.example', rule: 'contains', literal: 'ENABLE_ARTIFACT_DATABASE_COPY=false' } },
       { id: 'release-identity-operator-input', item: 'VAL-1 (L-2)',
-        text: 'The release under test is operator input: GET /health reports only the semantic version, not the API and core releases' },
+        text: 'The UI, core and training releases under test are operator input: GET /health reports the API release alone, and only on ECS',
+        probe: { file: 'src/routes/liveness.ts', rule: 'contains', literal: '{release: {api}}' } },
+      EARLIER_SHARED_TYPES,
     ],
   },
   {
@@ -109,7 +119,9 @@ export const PLATFORM_SYSTEMS = [
     evidence: { package: {}, description: 'validation-evidence-package/1 (the packages that qualify the EDC release, UI included)' },
     gaps: [
       { id: 'manual-pq-pending', item: 'VAL-1', text: 'The manual PQ cases PQM-001 to PQM-022 need people and are not executed' },
-      { id: 'ci-fails-at-checkout', item: 'VAL-1', text: 'The UI CI backend and compliance jobs fail at checkout (map/repo-edcui.md issue 20)' },
+      { id: 'ci-run-not-confirmed', item: 'VAL-1',
+        text: 'No CI run of the web app is confirmed to pass the checkout of the API; it needs the GitHub secret LIBRECLINICAAPI_READ_TOKEN' },
+      EARLIER_SHARED_TYPES,
     ],
   },
   {
@@ -119,7 +131,6 @@ export const PLATFORM_SYSTEMS = [
     evidence: { description: 'none: the inventory admits no evidence for the upstream application' },
     gaps: [
       { id: 'upstream-not-qualified', item: 'VAL-1', text: 'The upstream LibreClinica application is not qualified by this platform' },
-      { id: 'soap-scope', item: 'VAL-1', text: 'The EDC API keeps SOAP off except /api/import/execute, which calls the core over SOAP' },
     ],
   },
   {
@@ -128,9 +139,11 @@ export const PLATFORM_SYSTEMS = [
     statement: { file: 'README.md', literal: 'Deployment qualification and regulatory assessment are still required' },
     evidence: { hashOnly: true, description: 'hash-only (test reports and qualification records)' },
     gaps: [
-      { id: 'verification-unsigned', item: 'T-3',
-        text: 'Training verification is an unsigned row update unless an EDC-confirmed Part 11 signature is bound to it; '
-          + 'the training half of T-3 landed, the EDC half that issues the receipt has not' },
+      { id: 'verification-signature-optional', item: 'T-3',
+        text: 'A training verification is accepted without the EDC\'s Part 11 signature receipt; duty readiness requires the signature only '
+          + 'under a reviewed training-duty-policy/2',
+        probe: { file: 'src/routes/training.routes.ts', rule: 'contains', literal: 'signatureReceipt: Joi.object().optional()' } },
+      EARLIER_SHARED_TYPES,
     ],
   },
   {
@@ -138,21 +151,14 @@ export const PLATFORM_SYSTEMS = [
     ta3Uses: ['FHIR R4 reads converted to EDC imports, vendored into the EDC API as a library'],
     statement: { file: 'README.md', literal: 'it has no production EHR or regulatory qualification' },
     evidence: { hashOnly: true, description: 'hash-only (test reports)' },
-    gaps: [
-      { id: 'vendored-without-receipt', item: 'VAL-1',
-        text: 'The EDC API vendors interop build 0.3.0.97319f02 without a receipt (IQ-035 fails on it)' },
-    ],
+    gaps: [EARLIER_SHARED_TYPES],
   },
   {
     id: 'shared-types', name: 'Shared types', location: { workspaceResolver: 'shared-types' },
     ta3Uses: ['Build-time contract types the EDC, its UI and the platform services compile against'],
     statement: null,
     evidence: { hashOnly: true, description: 'hash-only (build receipts and test reports)' },
-    gaps: [
-      { id: 'builds-diverge', item: 'N-STCONVERGE',
-        text: 'Consumers pin different builds: five builds across eight consumers on 2026-10-24 (IR-271)' },
-      { id: 'tests-not-in-ci', item: 'VAL-1', text: 'The package tests do not run in CI' },
-    ],
+    gaps: [],
   },
   {
     id: 'auth-core', name: 'Auth core', location: { workspaceCandidates: ['accura-auth'] },
@@ -175,6 +181,11 @@ export const PLATFORM_SYSTEMS = [
       { id: 'tmf-decisions-attributed', item: 'N-TMFSIG',
         text: 'eTMF governance decisions are attributed by default; one is a Part 11 signature only under IL_TMF_SIGNATURE=required (F01-18, IR-418)',
         probe: { file: 'apps/api/src/projects/inspection-workflow-profile.ts', rule: 'contains', literal: 'environment[\'IL_TMF_SIGNATURE\'] ?? \'attributed\'' } },
+      { id: 'second-shared-types-build', item: 'N-STCONVERGE',
+        text: 'The Intelligence Layer installs two builds of the shared types: its reader of retained training copies has a build of its own',
+        probe: { file: 'package.json', rule: 'contains',
+          literal: '"@accura-trial/training-runtime": "file:vendor/accura-trial-shared-types-0.2.0.e03137521a028248.tgz"' } },
+      EARLIER_SHARED_TYPES,
     ],
   },
   {
@@ -185,7 +196,9 @@ export const PLATFORM_SYSTEMS = [
     gaps: [
       { id: 'governance-packages-not-production-eligible', item: 'VAL-1', text: 'Governance packages are built as not production eligible',
         probe: { file: 'apps/semantic-api/src/server.ts', rule: 'contains', literal: 'productionEligible: false' } },
-      { id: 'production-edc-refused', item: 'D-02', text: 'The semantic layer refuses the production EDC by design; its TA3 evidence comes from test stacks' },
+      { id: 'production-edc-refused', item: 'D-02', text: 'The semantic layer refuses the production EDC by design; its TA3 evidence comes from test stacks',
+        probe: { file: 'adapters/edc/src/production-safety.ts', rule: 'contains', literal: 'code: \'CSL_EDC_PRODUCTION_HOST_PROHIBITED\'' } },
+      EARLIER_SHARED_TYPES,
     ],
   },
   {
@@ -199,7 +212,9 @@ export const PLATFORM_SYSTEMS = [
     gaps: [
       { id: 'control-plane-off-in-production', item: 'N-CCPROD', text: 'The control plane is off in production by default',
         probe: { file: 'server/config.js', rule: 'contains', literal: 'env.CC_CONTROL_PLANE_PROTOTYPE_ENABLED || (isProduction ? \'false\' : \'true\')' } },
-      { id: 'server-tests-not-in-ci', item: 'VAL-1', text: 'The server tests do not run in CI (map/repo-cc.md issue 19)' },
+      { id: 'server-tests-not-in-ci', item: 'VAL-1', text: 'CI runs named Command Center suites; the complete server suite (npm test) does not run there',
+        probe: { file: '.github/workflows/platform-contract-governance.yml', rule: 'absent', literal: 'run: npm test' } },
+      EARLIER_SHARED_TYPES,
     ],
   },
   {
@@ -212,7 +227,6 @@ export const PLATFORM_SYSTEMS = [
         text: 'A signature carries the signer\'s printed name only when an administrator recorded one, and requires it only under '
           + 'BW_REQUIRE_PRINTED_NAME=true (off by default), TA2 decision authorizations included (21 CFR 11.50)',
         probe: { file: 'src/storage.ts', rule: 'contains', literal: 'process.env.BW_REQUIRE_PRINTED_NAME!==\'true\'' } },
-      { id: 'model-providers', item: 'K-3', text: 'Model providers are Bedrock or Anthropic only, against the Azure-only inference policy (BW-19)' },
     ],
   },
   {
@@ -226,12 +240,15 @@ export const PLATFORM_SYSTEMS = [
     ],
   },
   {
-    // Read only: the summary only reads repositories, and this fork is never written by the platform lanes.
     id: 'openstudybuilder', name: 'OpenStudyBuilder', location: { platformCandidates: ['OpenSourceBuilder'] },
     ta3Uses: ['The study design graph: arms, regimens and the platform design export'],
-    statement: { file: 'README.md', literal: 'until the governed native release package is implemented and validated' },
-    evidence: { description: 'none: the inventory admits no evidence until the governed native release package exists' },
-    gaps: [{ id: 'native-suites-not-in-ci', item: 'VAL-1', text: 'The native suites do not run in CI (map/repo-osb.md issue 11)' }],
+    statement: null,
+    evidence: { description: 'none: the inventory admits no evidence for the OpenStudyBuilder fork' },
+    gaps: [
+      { id: 'fork-not-qualified', item: 'VAL-1', text: 'The OpenStudyBuilder fork is not qualified by this platform' },
+      { id: 'native-suites-not-in-ci', item: 'VAL-1', text: 'The Neo4j suites that need their own fixture (marker estate_fixture) do not run in CI',
+        probe: { file: '.github/workflows/api-build.yml', rule: 'contains', literal: '-m "not estate_fixture"' } },
+    ],
   },
   {
     id: 'validation-framework', name: 'Validation framework', location: { workspaceCandidates: ['accuratrail-validation-framework'] },
@@ -241,6 +258,7 @@ export const PLATFORM_SYSTEMS = [
     gaps: [
       { id: 'tool-assurance', item: 'VAL-1',
         text: 'Tool assurance rests on the framework\'s own contract tests; no independent review of the framework exists' },
+      EARLIER_SHARED_TYPES,
     ],
   },
 ] as const satisfies readonly PlatformSystem[];

@@ -31,8 +31,8 @@ const TRACE_HEADERS: string[] = [
 function part11Rows(): TraceRow[] {
   return [
     ['§11.10(a) Validation — systems validated to ensure accuracy, reliability, consistent intended performance, and the ability to discern invalid or altered records', '§11.10(a)', riskBadge('Critical'), 'validation-rules.service.ts, part11.middleware.ts, form.service.ts', 'OQ-043, OQ-044, OQ-049, PQM-007', 'Pending', 'evidence/oq/', 'None', 'Pending'],
-    ['§11.10(b) Record copies — generate accurate and complete copies in human-readable and electronic form', '§11.10(b)', riskBadge('Critical'), 'export.service.ts, pdf.service.ts; GET /api/export/* (PDF/CSV/XML/ODM)', 'OQ-045, PQM-020', 'Pending', 'evidence/oq/', 'None', 'Pending'],
-    ['§11.10(c) Record protection — protect records throughout retention period', '§11.10(c)', riskBadge('Critical'), 'backup.service.ts, encryption.service.ts (AES-256-GCM), retention-manager.service.ts', 'IQ-026, IQ-027, PQM-021', 'Pending', 'evidence/iq/', 'None', 'Pending'],
+    ['§11.10(b) Record copies — generate accurate and complete copies in human-readable and electronic form', '§11.10(b)', riskBadge('Critical'), 'export.service.ts, pdf.service.ts; POST /api/export/execute, GET /api/print/forms/:eventCrfId/pdf', 'OQ-045, PQM-020', 'Pending', 'evidence/oq/', 'None', 'Pending'],
+    ['§11.10(c) Record protection — protect records throughout retention period', '§11.10(c)', riskBadge('Critical'), 'backup.service.ts, encryption.service.ts (AES-256-GCM); no scheduled job deletes clinical records; database triggers refuse the deletion of audit rows; removing a randomization keeps each whole row in the audit trail; deleting an uploaded file keeps its entry, not its bytes', 'IQ-026, IQ-027, PQM-021', 'Pending', 'evidence/iq/', 'None', 'Pending'],
     ['§11.10(d) Access controls — limit system access to authorized individuals', '§11.10(d)', riskBadge('Critical'), 'auth.middleware.ts (JWT), authorization.middleware.ts (RBAC), permission.service.ts, auth.service.ts', 'OQ-001, OQ-002, OQ-003, OQ-005, OQ-006, OQ-008, OQ-009, OQ-010, OQ-011 to OQ-022', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['§11.10(e) Audit trail — computer-generated, timestamped audit trails', '§11.10(e)', riskBadge('Critical'), 'audit.middleware.ts (auto-logs all mutations), audit.service.ts (createAuditEntry), acc_audit_log table', 'OQ-023 to OQ-032, OQ-042, OQ-044', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['§11.10(f) Operational checks — enforce permitted sequencing of steps and events', '§11.10(f)', riskBadge('Critical'), 'validation-rules.service.ts (edit checks), workflow.service.ts (sequence enforcement)', 'OQ-043, PQM-008', 'Pending', 'evidence/oq/', 'None', 'Pending'],
@@ -46,7 +46,7 @@ function part11Rows(): TraceRow[] {
     ['§11.70 Signature/record linking — signatures linked to respective records', '§11.70', riskBadge('Critical'), 'esignature.service.ts SHA-256 hash in acc_esignatures.record_hash; auto-invalidation on record change', 'OQ-037', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['§11.100 General e-signature requirements — unique to individual, not reused', '§11.100', riskBadge('Critical'), 'esignature.service.ts (bound to authenticated userId); no transfer/reassignment API; re-auth per signing', 'OQ-033', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['§11.200 E-signature components — two identification components', '§11.200', riskBadge('Critical'), 'part11.middleware.ts (username verification + password re-entry); esignature.service.ts', 'OQ-033', 'Pending', 'evidence/oq/', 'None', 'Pending'],
-    ['§11.300 ID code/password controls — uniqueness, periodicity, recall procedures', '§11.300', riskBadge('Critical'), 'auth.service.ts password validation (complexity, expiration, history); acc_password_history table', 'OQ-004', 'Pending', 'evidence/oq/', 'None', 'Pending'],
+    ['§11.300 ID code/password controls — uniqueness, periodicity, recall procedures', '§11.300', riskBadge('Critical'), 'auth.service.ts password rules (complexity, the last 5 passwords refused, expiration off unless PASSWORD_EXPIRY_DAYS is set); acc_password_history table', 'OQ-004', 'Pending', 'evidence/oq/', 'None', 'Pending'],
   ];
 }
 
@@ -63,7 +63,7 @@ function auditTrailRows(): TraceRow[] {
     ['Reason for change captured', '§11.10(e), GCP', riskBadge('Critical'), 'Form data correction workflow requires reason; stored in audit entry', 'OQ-029', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['Prior data not obscured', '§11.10(e)', riskBadge('Critical'), 'Audit trail preserves old values; no destructive overwrites', 'OQ-024', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['Audit trail not editable by users/admins', '§11.10(e)', riskBadge('Critical'), 'No UPDATE/DELETE endpoints for acc_audit_log; INSERT-only table', 'OQ-030, OQ-031', 'Pending', 'evidence/oq/', 'None', 'Pending'],
-    ['Audit trail retained as long as record', '§11.10(e), §11.10(c)', riskBadge('Critical'), 'retention-manager.service.ts — audit data included in retention policy', 'PQM-022', 'Pending', 'evidence/pq/', 'None', 'Pending'],
+    ['Audit trail retained as long as record', '§11.10(e), §11.10(c)', riskBadge('Critical'), 'migrations.ts — triggers on the audit tables refuse deletion', 'PQM-022', 'Pending', 'evidence/pq/', 'None', 'Pending'],
     ['Audit trail exportable for inspection', '§11.10(e), §11.10(b)', riskBadge('High'), 'GET /api/audit/export — CSV/PDF export of audit trail', 'OQ-032', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['Signature action audit entry', '§11.10(e)', riskBadge('Critical'), 'esignature.service.ts → audit.service.ts — e-signature action generates audit entry', 'OQ-042', 'Pending', 'evidence/oq/', 'None', 'Pending'],
   ];
@@ -118,8 +118,8 @@ function recordRetentionRows(): TraceRow[] {
     ['Exports include audit trails', '§11.10(b)', riskBadge('Critical'), 'Audit trail data included in regulatory export packages', 'PQM-020', 'Pending', 'evidence/pq/', 'None', 'Pending'],
     ['Exports include queries', '§11.10(b)', riskBadge('High'), 'Query data and resolution history included in export', 'PQM-020', 'Pending', 'evidence/pq/', 'None', 'Pending'],
     ['Exports include signatures', '§11.10(b)', riskBadge('Critical'), 'E-signature records included in export packages', 'PQM-020', 'Pending', 'evidence/pq/', 'None', 'Pending'],
-    ['Records retrievable for retention period', '§11.10(c)', riskBadge('Critical'), 'retention-manager.service.ts — configurable retention periods', 'PQM-022', 'Pending', 'evidence/pq/', 'None', 'Pending'],
-    ['Archive/retrieval process', '§11.10(c)', riskBadge('Critical'), 'backup.service.ts — automated archive and retrieval', 'PQM-022', 'Pending', 'evidence/pq/', 'None', 'Pending'],
+    ['Records retrievable for retention period', '§11.10(c)', riskBadge('Critical'), 'No scheduled job deletes clinical records; removing a randomization keeps each whole row in the audit trail; deleting an uploaded file keeps its entry, not its bytes; the retention period is a records procedure', 'PQM-022', 'Pending', 'evidence/pq/', 'None', 'Pending'],
+    ['Archive/retrieval process', '§11.10(c)', riskBadge('Critical'), 'backup.service.ts — automated backups; retrieval is a supervised restore', 'PQM-022', 'Pending', 'evidence/pq/', 'None', 'Pending'],
     ['Backup process (AES-256)', '§11.10(c)', riskBadge('Critical'), 'backup.service.ts, encryption.service.ts — AES-256-GCM encrypted backups', 'PQM-021', 'Pending', 'evidence/pq/', 'None', 'Pending'],
     ['Disaster recovery process', '§11.10(c)', riskBadge('Critical'), 'SOP-014 disaster recovery; backup restore procedures', 'PQM-021', 'Pending', 'evidence/pq/', 'None', 'Pending'],
     ['Data modification with audit', '§11.10(e)', riskBadge('Critical'), 'form.service.ts — data modification generates audit trail entry with old/new values', 'OQ-044', 'Pending', 'evidence/oq/', 'None', 'Pending'],
@@ -151,7 +151,7 @@ function hipaaAdminRows(): TraceRow[] {
     ['Breach notification procedure', '§164.404', riskBadge('Critical'), 'SOP-009 HIPAA Breach Notification and Incident Response', '13-sop-gap-analysis.md', 'Pending', 'evidence/sop/', 'None', 'Pending'],
     ['Backup/DR/emergency mode', '§164.308(a)(7)', riskBadge('Critical'), 'backup.service.ts, SOP-014 disaster recovery', 'PQM-021', 'Pending', 'evidence/pq/', 'None', 'Pending'],
     ['HIPAA workforce training', '§164.308(a)(5)', riskBadge('High'), '15-training-matrix.md — HIPAA training program', 'Administrative', 'Pending', 'evidence/training/', 'None', 'Pending'],
-    ['6-year HIPAA doc retention', '§164.316(b)(2)', riskBadge('Critical'), 'retention-manager.service.ts — 6-year minimum retention', 'Administrative', 'Pending', 'evidence/admin/', 'None', 'Pending'],
+    ['6-year HIPAA doc retention', '§164.316(b)(2)', riskBadge('Critical'), 'Records procedure', 'Administrative', 'Pending', 'evidence/admin/', 'None', 'Pending'],
   ];
 }
 
@@ -211,7 +211,7 @@ function pqWorkflowRows(): TraceRow[] {
     ['Database lock', '§11.10(a)', riskBadge('Critical'), 'data-locks.service.ts — study/site/subject/form locking', 'PQM-017 to PQM-019', 'Pending', 'evidence/pq/', 'None', 'Pending'],
     ['Casebook lock', '§11.10(a)', riskBadge('Critical'), 'data-locks.service.ts — subject-level casebook lock prevents further edits', 'PQM-018', 'Pending', 'evidence/pq/', 'None', 'Pending'],
     ['Final export', '§11.10(b)', riskBadge('Critical'), 'export.service.ts — regulatory-compliant final export', 'PQM-020', 'Pending', 'evidence/pq/', 'None', 'Pending'],
-    ['Archive/retrieval', '§11.10(c)', riskBadge('Critical'), 'backup.service.ts, retention-manager.service.ts', 'PQM-021, PQM-022', 'Pending', 'evidence/pq/', 'None', 'Pending'],
+    ['Archive/retrieval', '§11.10(c)', riskBadge('Critical'), 'backup.service.ts', 'PQM-021, PQM-022', 'Pending', 'evidence/pq/', 'None', 'Pending'],
     ['Protocol-specific critical data paths', 'GCP', riskBadge('Critical'), 'validation-rules.service.ts — protocol-driven edit checks', 'PQM-007 to PQM-012', 'Pending', 'evidence/pq/', 'None', 'Pending'],
   ];
 }
@@ -278,10 +278,10 @@ function queryWorkflowRows(): TraceRow[] {
 // --- Section 14: Part 11 Compliance Controls ---
 function part11ControlsRows(): TraceRow[] {
   return [
-    ['Password expiration enforcement', '§11.300(b)', riskBadge('Critical'), 'auth.service.ts — isPasswordExpired() check on login; configurable via PASSWORD_EXPIRY_DAYS (default 90)', 'OQ-056', 'Pending', 'evidence/oq/', 'None', 'Pending'],
+    ['Password expiration enforcement', '§11.300(b)', riskBadge('Critical'), 'auth.service.ts — isPasswordAgeExpired() check on login; off unless PASSWORD_EXPIRY_DAYS is set', 'OQ-056', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['Account lockout after failed attempts', '§11.300(d)', riskBadge('Critical'), 'auth.service.ts — incrementLockCounter() + lockAccount() after MAX_LOGIN_ATTEMPTS (default 5); admin notification on lockout', 'OQ-057', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['Emergency session revocation', '§11.300(c)', riskBadge('Critical'), 'token-blocklist.service.ts — POST /api/users/:id/revoke-sessions blocks all tokens and optionally locks account', 'OQ-058', 'Pending', 'evidence/oq/', 'None', 'Pending'],
-    ['Two-component e-signature (username + password)', '§11.200(a)(1)', riskBadge('Critical'), 'part11.middleware.ts — requirePart11({ required: true }) enforces both signatureUsername and signaturePassword', 'OQ-059', 'Pending', 'evidence/oq/', 'None', 'Pending'],
+    ['Two-component e-signature (username + password)', '§11.200(a)(1)', riskBadge('Critical'), 'POST /api/esignature/sign requires username and password; part11.middleware.ts requires the password and takes the user name of the signed-in session when none is sent', 'OQ-059', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['Audit trail immutability (no delete)', '§11.10(e)', riskBadge('Critical'), 'Database triggers prevent UPDATE/DELETE on audit_log_event; API returns 400+ on audit mutation attempts', 'OQ-060', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['Reason for change required', '§11.10(e), GCP', riskBadge('Critical'), 'audit.middleware.ts requireReasonForChange — returns 400 if reasonForChange missing on clinical data mutations', 'OQ-061', 'Pending', 'evidence/oq/', 'None', 'Pending'],
     ['Token blocklist on logout', '§11.10(d)', riskBadge('Critical'), 'token-blocklist.service.ts — blockToken() called on logout; auth.middleware.ts checks isTokenBlocked() before JWT verification', 'OQ-062', 'Pending', 'evidence/oq/', 'None', 'Pending'],
@@ -335,7 +335,7 @@ function disasterRecoveryRows(): TraceRow[] {
   return [
     ['Backup service operational', '§11.10(c), §164.308(a)(7)', riskBadge('Critical'), 'backup.service.ts; backup-scheduler.service.ts', 'DR-001', 'Pending', 'evidence/dr/', 'None', 'Pending'],
     ['Encryption configuration verified', '§164.312(a)(2)(iv)', riskBadge('Critical'), 'encryption.service.ts AES-256-GCM; key management', 'DR-002', 'Pending', 'evidence/dr/', 'None', 'Pending'],
-    ['Retention policy configured', '§11.10(c)', riskBadge('Critical'), 'retention-manager.service.ts; 15-year clinical data retention', 'DR-003', 'Pending', 'evidence/dr/', 'None', 'Pending'],
+    ['Retention policy configured', '§11.10(c)', riskBadge('Critical'), 'backup.service.ts — days kept per backup type, legal holds read before the cleanup deletes; clinical record retention is a records procedure', 'DR-003', 'Pending', 'evidence/dr/', 'None', 'Pending'],
     ['Backup schedule active', '§11.10(c)', riskBadge('Critical'), 'backup-scheduler.service.ts; cron-based scheduling', 'DR-004', 'Pending', 'evidence/dr/', 'None', 'Pending'],
     ['Restore verification', '§11.10(c), §164.308(a)(7)', riskBadge('Critical'), 'SOP-014 disaster recovery; restore procedures', 'DR-005', 'Pending', 'evidence/dr/', 'None', 'Pending'],
   ];

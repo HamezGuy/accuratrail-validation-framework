@@ -425,7 +425,7 @@ function securityBackupCases(): IqTestCase[] {
       cfr: 'HIPAA §164.312(a)(2)(iv) — Encryption',
       steps: [
         'Verify backup encryption configuration specifies AES-256.',
-        'Verify encryption key management is in place (key exists, key rotation configured).',
+        'Verify that ENCRYPTION_MASTER_KEY is set, and not to the value the examples ship.',
         'Verify a test backup file is encrypted (cannot be read as plaintext).',
       ],
       expectedResult: 'Backups are encrypted with AES-256 and keys are managed securely.',

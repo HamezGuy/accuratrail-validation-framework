@@ -98,7 +98,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += '- **HIPAA Compliance:** Verifies technical safeguards for electronic Protected Health Information (ePHI)\n\n';
 
   content += section(3, 'Out of Scope');
-  content += '- Legacy LibreClinica SOAP backend (read-only integration, not modified)\n';
+  content += '- The LibreClinica Java application (the EDC API uses its database schema and does not call it)\n';
   content += '- Third-party infrastructure and CDN provider qualification requires the effective supplier assessment for the selected installation.\n';
   content += '- Network infrastructure and physical security (cloud provider responsibility)\n\n';
   content += hr();

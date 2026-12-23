@@ -16,7 +16,9 @@ import {
 const DOC_DATE = new Date().toISOString().split('T')[0];
 const DOC_YEAR = new Date().getFullYear();
 
-export function generate(outputDir: string, workspaceRoot: string): void {
+/** Returns a warning when the database design or the API routes could not be read; the document states the same. */
+export function generate(outputDir: string, workspaceRoot: string): { warnings: string[] } {
+  const warnings: string[] = [];
   let c = '';
 
   c += documentHeader({
@@ -61,10 +63,16 @@ export function generate(outputDir: string, workspaceRoot: string): void {
 
   // Database Design
   c += section(2, 'Database Design');
-  const tables=collectMigrations(workspaceRoot);
-  c += 'The following declarations were found in the selected API migration source. Qualify the installed schema using the applied migration ledger and a database readback.\n\n';
-  if (tables.length) c += markdownTable(['Source table','Classification','Migration file'],tables.map(t=>[t.table,t.classification,t.sourceFile]));
-  else c += 'No table declarations were available from the selected source checkout.\n';
+  try {
+    const tables = collectMigrations(workspaceRoot);
+    c += `Start-up of the selected API checkout declares the ${tables.length} tables below: in src/config/migrations.ts, the modules it imports and the SQL files they read. ` +
+      'Tables that come only with LibreClinica\'s own schema are not among them. Qualify the installed schema using the applied migration ledger and a database readback.\n\n';
+    c += markdownTable(['Table', 'Declared in'], tables.map(entry => [entry.table, entry.sourceFile]));
+  } catch (error) {
+    const notRead = `Database design not read: ${error instanceof Error ? error.message : String(error)}`;
+    warnings.push(notRead);
+    c += `**${notRead}**\n`;
+  }
   c += '\nAuto-camelization: `config/database.ts` converts snake_case columns to camelCase JS properties automatically.\n\n';
   c += hr();
 
@@ -75,8 +83,8 @@ export function generate(outputDir: string, workspaceRoot: string): void {
   c += markdownTable(
     ['Control', 'Implementation', 'Regulatory Ref'],
     [
-      ['Password hashing', 'bcrypt (salt rounds 12)', '11.300'],
-      ['Password expiration', '90-day configurable max age', '11.300(b)'],
+      ['Password hashing', 'bcrypt (salt rounds 10)', '11.300'],
+      ['Password expiration', 'Checked on login; off unless PASSWORD_EXPIRY_DAYS is set', '11.300(b)'],
       ['Password history', 'Last 5 passwords checked via acc_password_history', '11.300(b)'],
       ['Account lockout', 'Lock after 5 failed attempts, admin notification', '11.300(d)'],
       ['Token blocklist', 'Revoked tokens checked on every request', '11.10(d)'],
@@ -107,8 +115,14 @@ export function generate(outputDir: string, workspaceRoot: string): void {
       ['Error Handler', 'errorHandler.middleware.ts', 'Global error handler; strips PHI from responses'],
     ],
   );
-  const routes=collectRoutes(workspaceRoot);
-  c += `\nThe selected checkout exposed ${routes.length} parseable route declarations across ${new Set(routes.map(r=>r.file)).size} source files. Verify enabled handlers and task routing on the release target.\n\n`;
+  const routes = collectRoutes(workspaceRoot);
+  if (routes.length) {
+    c += `\nThe route files of the selected API checkout declare ${routes.length} routes that can be read here, in ${new Set(routes.map(route => route.file)).size} files. Verify enabled handlers and task routing on the release target.\n\n`;
+  } else {
+    const notRead = 'API routes not read: the selected API checkout has no route file with a route';
+    warnings.push(notRead);
+    c += `\n**${notRead}**\n\n`;
+  }
   c += hr();
 
   // Audit Trail
@@ -132,9 +146,9 @@ export function generate(outputDir: string, workspaceRoot: string): void {
   c += markdownTable(
     ['Component', 'Implementation', 'Details'],
     [
-      ['Encryption', 'AES-256-GCM', 'Rotating encryption keys for backups at rest'],
-      ['Scheduling', 'backup-scheduler.service.ts', 'Configurable automated backup intervals'],
-      ['Retention', 'retention-manager.service.ts', 'Policy-based expiration of aged backups'],
+      ['Encryption', 'AES-256-GCM', 'A key of its own for each backup, derived from ENCRYPTION_MASTER_KEY'],
+      ['Scheduling', 'backup-scheduler.service.ts', 'Weekly full, daily incremental and hourly transaction log backups while BACKUP_SCHEDULER_ENABLED is true'],
+      ['Retention', 'backup.service.ts', 'Days set per backup type; no expired backup is deleted while a study is under an active legal hold'],
       ['Cloud Storage', 'cloud-storage.service.ts', 'Offsite storage for disaster recovery'],
     ],
   );
@@ -170,4 +184,5 @@ export function generate(outputDir: string, workspaceRoot: string): void {
   c += '\n---\n*End of Document*\n';
 
   fs.writeFileSync(path.join(outputDir, '21-design-specification.md'), c);
+  return { warnings };
 }

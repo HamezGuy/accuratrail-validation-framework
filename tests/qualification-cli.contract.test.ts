@@ -91,7 +91,7 @@ test('all six selected runner results and document refreshes can succeed', () =>
   assert.equal(result.status, 0, result.output);
   assert.doesNotMatch(result.output, /\[FAIL\]/);
   // Only the collectors a generator reads are loaded, and the line says loaded, not collected (IR-585).
-  assert.match(result.output, /--- Collectors ---\r?\n {2}\[OK\] routes loaded\r?\n {2}\[OK\] sops loaded\r?\n\r?\n/);
+  assert.match(result.output, /--- Collectors ---\r?\n {2}\[OK\] routes loaded\r?\n {2}\[OK\] sops loaded\r?\n {2}\[OK\] migrations loaded\r?\n\r?\n/);
   // The regulatory map's verification tables read the retained cases, so it is generated again after the runners.
   assert.match(result.output, /regulatory-requirements-map \(refreshed\)/);
   // The protocols name the target the release identity observed, set only once the runners start (RF-009).

@@ -45,7 +45,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       failureMode: 'Authentication mechanism fails, allowing unauthorized access or rejecting authorized users.',
       patientSafetyImpact: 'Unauthorized access could allow modification of treatment assignment data, adverse event reports, or eligibility assessments, directly affecting patient care decisions.',
       dataIntegrityImpact: 'Without authenticated identity, audit trail entries cannot be attributed to specific individuals, undermining the non-repudiation requirement of §11.10(j).',
-      mitigationControls: ['JWT-based authentication with bcrypt password hashing', 'Account lockout after 5 failed attempts (§11.300(d))', 'Password expiration at 90 days (§11.300(b))', 'Token blocklist on logout', 'Rate limiting on login endpoint'],
+      mitigationControls: ['JWT-based authentication with bcrypt password hashing', 'Account lockout after 5 failed attempts (§11.300(d))', 'Password expiration (§11.300(b)), off unless PASSWORD_EXPIRY_DAYS is set', 'Token blocklist on logout', 'Rate limiting on login endpoint'],
       residualRisk: 'Low — Multiple layered controls address all identified failure modes.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Failure foreseeably compromises safety per FDA CSA guidance Section V.A.2.',
@@ -63,7 +63,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       failureMode: 'Password controls fail, permitting weak or compromised credentials.',
       patientSafetyImpact: 'Weak passwords enable unauthorized access, potentially allowing unqualified individuals to modify treatment data or safety assessments.',
       dataIntegrityImpact: 'Compromised credentials enable undetected unauthorized data modification, undermining the trustworthiness of all electronic records.',
-      mitigationControls: ['Complexity policy (8+ chars, mixed case, digit, special)', 'bcrypt hashing with configurable cost factor', 'Password history prevents reuse of last N passwords', 'Periodic expiration enforcement', 'Joi schema validation on all password endpoints'],
+      mitigationControls: ['Complexity policy (at least 12 characters by default, mixed case, digit, special)', 'bcrypt hashing with cost factor 10', 'Password history refuses the last 5 passwords', 'Password expiration, off unless PASSWORD_EXPIRY_DAYS is set', 'Joi schema validation on all password endpoints'],
       residualRisk: 'Low — Multi-layer policy enforcement at application and database levels.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Weak authentication directly enables unauthorized access to safety-critical records.',
@@ -180,7 +180,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       failureMode: 'Data corrections overwrite previous values, destroying the change history.',
       patientSafetyImpact: 'Lost change history prevents investigation of why safety-relevant data was modified — was an adverse event severity downgraded inappropriately?',
       dataIntegrityImpact: 'Overwritten data violates §11.10(e) requirement to preserve "previously recorded information." Original values must always be recoverable.',
-      mitigationControls: ['Audit middleware captures old value before overwrite', 'New value recorded alongside old value in JSONB', 'Reason for change required for all corrections', 'Original data always recoverable from audit trail', 'No physical deletion of clinical data records'],
+      mitigationControls: ['Audit middleware captures old value before overwrite', 'New value recorded alongside old value in JSONB', 'Reason for change required for all corrections', 'Original data always recoverable from audit trail'],
       residualRisk: 'Low — Complete change history preserved in immutable audit trail.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Destroyed change history prevents regulatory reconstruction of data provenance.',
@@ -207,7 +207,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       failureMode: 'Data freeze fails to prevent modifications, allowing changes to reviewed data.',
       patientSafetyImpact: 'Post-review modifications could introduce errors into data that was previously verified by clinical monitors.',
       dataIntegrityImpact: 'Freeze is a regulatory control ensuring reviewed data remains stable. If modifications bypass freeze, the review process is invalidated.',
-      mitigationControls: ['data-locks.service.ts enforces freeze status check on every write', 'Data edits rejected with descriptive error message', 'Query workflow remains active during freeze', 'Freeze status persisted in acc_data_locks table', 'Freeze/unfreeze events audit-logged with e-signature'],
+      mitigationControls: ['An edit to a frozen form is refused with a descriptive message', 'Query workflow remains active during freeze', 'Freeze status kept on the form (event_crf.frozen)', 'Freeze/unfreeze events audit-logged with e-signature'],
       residualRisk: 'Low — Database-level enforcement of freeze state.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Freeze bypass invalidates the clinical monitoring review process.',
@@ -216,7 +216,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       failureMode: 'Data lock fails to prevent all modifications, or lock can be removed without proper authorization.',
       patientSafetyImpact: 'Unauthorized changes to locked data could alter the dataset used for safety analysis and regulatory submission.',
       dataIntegrityImpact: 'Data lock is the final immutability control before regulatory submission. If data can be modified after lock, the submission dataset is unreliable.',
-      mitigationControls: ['data-locks.service.ts rejects all modifications on locked records', 'Unlock requires e-signature with documented reason', 'Lock events persisted with full audit trail', 'No API bypass for locked status'],
+      mitigationControls: ['An edit to a frozen or locked form is refused', 'Unlock requires e-signature with documented reason', 'Lock events persisted with full audit trail'],
       residualRisk: 'Low — Immutable lock with e-signature gating for unlock.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Lock bypass compromises the integrity of the submission dataset.',
@@ -225,7 +225,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       failureMode: 'Study-level database lock fails, allowing data modifications after the final regulatory milestone.',
       patientSafetyImpact: 'Post-lock modifications to the entire study database could alter treatment group comparisons used for safety and efficacy conclusions.',
       dataIntegrityImpact: 'Database lock is the final regulatory milestone before unblinding and statistical analysis. Any post-lock change invalidates the analysis.',
-      mitigationControls: ['Study-level lock via data-locks.service.ts', 'Requires e-signature from authorized roles only', 'Prevents all study data modifications globally', 'Unlock requires formal documented process with QA approval'],
+      mitigationControls: ['Study-level lock via data-locks.service.ts', 'Requires e-signature from authorized roles only', 'Enrollment, new visits, form saves and signatures, and new queries are refused while the study is locked', 'Unlock requires an administrator, an e-signature and a reason'],
       residualRisk: 'Low — Global lock with regulatory controls and e-signature requirement.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Post-lock data changes invalidate regulatory submission integrity.',
@@ -270,7 +270,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       failureMode: 'Records become inaccessible or unreadable before the retention period expires.',
       patientSafetyImpact: 'Lost clinical trial records prevent retrospective safety analysis if late-emerging adverse effects are discovered.',
       dataIntegrityImpact: '§11.10(c) requires records to be "readily retrievable throughout the records retention period." Premature loss is a critical compliance failure.',
-      mitigationControls: ['PostgreSQL with WAL archiving for durability', 'AES-256 encrypted backups with offsite storage', 'No auto-purge on regulated tables', 'retention-manager.service.ts enforces minimum 15-year retention', 'Periodic retrieval verification tests'],
+      mitigationControls: ['PostgreSQL with WAL archiving for durability', 'AES-256 encrypted backups with offsite storage', 'No scheduled job deletes clinical records; database triggers refuse the deletion of audit rows', 'Removing a randomization deletes its group rows and keeps each whole row in the audit trail', 'Deleting an uploaded file deletes its bytes and keeps its entry; it is refused for a retained source document', 'The retention period is a records procedure', 'Periodic retrieval verification tests'],
       residualRisk: 'Low — Multi-layer retention with encrypted backups and monitoring.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Record loss prevents regulatory review and long-term safety surveillance.',
@@ -279,8 +279,8 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       failureMode: 'Backup process fails silently, producing corrupt or unencrypted backup files.',
       patientSafetyImpact: 'Without valid backups, a system failure could permanently destroy clinical trial data including safety records.',
       dataIntegrityImpact: 'HIPAA §164.308(a)(7) requires contingency planning including data backup. Corrupt backups provide a false sense of security.',
-      mitigationControls: ['backup.service.ts with AES-256-GCM encryption', 'backup-scheduler.service.ts for automated scheduling', 'retention-manager.service.ts for lifecycle management', 'Key rotation configured', 'Backup integrity verification after creation'],
-      residualRisk: 'Low — Automated encrypted backups with integrity verification.',
+      mitigationControls: ['backup.service.ts with AES-256-GCM encryption', 'backup-scheduler.service.ts for automated scheduling', 'An expired backup is deleted only while no study is under an active legal hold', 'Each backup has its own key, derived from ENCRYPTION_MASTER_KEY', 'The API has no key rotation: an earlier backup needs the master key it was made with', 'A SHA-256 is recorded for each backup and compared before restore instructions are given'],
+      residualRisk: 'Low — Automated encrypted backups; the checksum is compared before a restore.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Backup failure risks permanent loss of safety-critical clinical data.',
     },
@@ -288,7 +288,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       failureMode: 'Restore process fails or produces a database state inconsistent with the backup.',
       patientSafetyImpact: 'Failed disaster recovery could permanently disrupt an ongoing clinical trial, preventing safety monitoring of enrolled patients.',
       dataIntegrityImpact: 'An inconsistent restore could silently corrupt data relationships, creating subtle data integrity issues that are difficult to detect.',
-      mitigationControls: ['backup.service.ts restore() with checksum comparison', 'Post-restore integrity verification', 'Documented DR procedures', 'Periodic DR drills'],
+      mitigationControls: ['backup.service.ts compares the checksum before it gives restore instructions', 'The restore itself is a supervised procedure', 'Post-restore integrity verification', 'Documented DR procedures', 'Periodic DR drills'],
       residualRisk: 'Pending witnessed restore and measured recovery time on the selected release.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Failed recovery from disaster directly threatens ongoing patient safety monitoring.',
@@ -315,7 +315,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
       failureMode: 'Encryption at rest is misconfigured or disabled, leaving ePHI stored in plaintext.',
       patientSafetyImpact: 'Exposed ePHI could lead to patient identification, causing discrimination, stigmatization, or insurance denial.',
       dataIntegrityImpact: 'Unencrypted ePHI storage violates HIPAA §164.312(a)(2)(iv) and exposes the organization to breach notification obligations.',
-      mitigationControls: ['PostgreSQL volume-level encryption', 'AES-256-GCM for backup files', 'Encryption key management with rotation schedule', 'No plaintext ePHI storage permitted', 'Infrastructure-level encryption verification'],
+      mitigationControls: ['PostgreSQL volume-level encryption', 'AES-256-GCM for backup files', 'Encryption keys derived from ENCRYPTION_MASTER_KEY in the deployment settings; the API has no key rotation', 'No plaintext ePHI storage permitted', 'Infrastructure-level encryption verification'],
       residualRisk: 'Pending review of deployed at-rest configuration and recovery evidence.',
       csaClassification: 'High Process Risk',
       csaReasoning: 'Unencrypted ePHI storage creates direct patient harm risk through data exposure.',
@@ -347,7 +347,7 @@ function buildDetailedRiskAnalyses(criticalFeatures: FeatureRisk[]): DetailedRis
 function buildCriticalMitigations(criticalFeatures: FeatureRisk[]): MitigationControl[] {
   const controlMap: Record<string, { controls: string; residualRisk: string }> = {
     'FEAT-001': {
-      controls: 'JWT middleware with configurable expiration; password complexity enforcement (min 8 chars, mixed case, digit, special); rate limiting on auth endpoints (rateLimiter.middleware.ts); configurable session idle timeout; account lockout after failed attempts; optional API fingerprint tracking (native proof pending)',
+      controls: 'JWT middleware with configurable expiration; password complexity enforcement (min 12 chars by default, mixed case, digit, special); rate limiting on auth endpoints (rateLimiter.middleware.ts); configurable session idle timeout; account lockout after failed attempts; optional API fingerprint tracking (native proof pending)',
       residualRisk: 'Low — multi-layered authentication controls with monitoring',
     },
     'FEAT-002': {
@@ -355,7 +355,7 @@ function buildCriticalMitigations(criticalFeatures: FeatureRisk[]): MitigationCo
       residualRisk: 'Low — database-level constraint prevents bypass',
     },
     'FEAT-003': {
-      controls: 'auth.service.ts validatePassword() enforces complexity policy; Joi schema validation on registration/change endpoints; password history prevents reuse; periodic expiration enforced',
+      controls: 'password.util.ts validatePassword() enforces complexity policy; Joi schema validation on registration/change endpoints; password history refuses the last 5 passwords; password expiration off unless PASSWORD_EXPIRY_DAYS is set',
       residualRisk: 'Low — policy enforcement at multiple layers',
     },
     'FEAT-004': {
@@ -419,15 +419,15 @@ function buildCriticalMitigations(criticalFeatures: FeatureRisk[]): MitigationCo
       residualRisk: 'Low — full lifecycle management with audit trail',
     },
     'FEAT-050': {
-      controls: 'data-locks.service.ts enforces freeze status; data edits rejected with descriptive error; query workflow remains active; freeze status persisted in acc_data_locks table',
+      controls: 'An edit to a frozen form is refused with a descriptive message; query workflow remains active; freeze status kept on the form (event_crf.frozen)',
       residualRisk: 'Low — database-level enforcement of freeze state',
     },
     'FEAT-051': {
-      controls: 'data-locks.service.ts enforces lock status; all modifications rejected; unlock requires e-signature; lock events audit-logged with reason',
+      controls: 'An edit to a frozen or locked form is refused; unlock requires e-signature; lock events audit-logged with reason',
       residualRisk: 'Low — immutable lock with e-signature gating',
     },
     'FEAT-052': {
-      controls: 'Study-level database lock via data-locks.service.ts; requires e-signature; prevents all study data modifications globally; unlock requires formal documented process',
+      controls: 'Study-level database lock via data-locks.service.ts; requires e-signature; enrollment, new visits, form saves and signatures, and new queries are refused while the study is locked; unlock requires an administrator, an e-signature and a reason',
       residualRisk: 'Low — global lock with regulatory controls',
     },
     'FEAT-070': {
@@ -447,15 +447,15 @@ function buildCriticalMitigations(criticalFeatures: FeatureRisk[]): MitigationCo
       residualRisk: 'Low — audit export with verification',
     },
     'FEAT-082': {
-      controls: 'PostgreSQL with WAL archiving; AES-256 encrypted backups; no auto-purge on regulated tables; retention-manager.service.ts enforces retention policy; ≥15 year retention configured',
+      controls: 'PostgreSQL with WAL archiving; AES-256 encrypted backups; no scheduled job deletes clinical records; database triggers refuse the deletion of audit rows; removing a randomization keeps each whole row in the audit trail; deleting an uploaded file keeps its entry, not its bytes; the retention period is a records procedure',
       residualRisk: 'Low — multi-layer retention with encrypted backups',
     },
     'FEAT-090': {
-      controls: 'backup.service.ts → encryption.service.ts (AES-256-GCM); backup-scheduler.service.ts for automated scheduling; retention-manager.service.ts; key rotation configured',
+      controls: 'backup.service.ts → encryption.service.ts (AES-256-GCM); backup-scheduler.service.ts for automated scheduling; an expired backup is deleted only while no study is under an active legal hold; each backup has its own key, derived from ENCRYPTION_MASTER_KEY; the API has no key rotation',
       residualRisk: 'Low — automated encrypted backups with key management',
     },
     'FEAT-091': {
-      controls: 'backup.service.ts restore() with checksum comparison; post-restore integrity verification; documented DR procedures; periodic DR drills',
+      controls: 'backup.service.ts compares the checksum before it gives restore instructions; the restore itself is a supervised procedure; post-restore integrity verification; documented DR procedures; periodic DR drills',
       residualRisk: 'Pending witnessed restore and measured recovery time on the selected release.',
     },
     'FEAT-110': {
@@ -467,7 +467,7 @@ function buildCriticalMitigations(criticalFeatures: FeatureRisk[]): MitigationCo
       residualRisk: 'Medium — consent management is regulatory-critical; ongoing monitoring required',
     },
     'FEAT-150': {
-      controls: 'PostgreSQL volume-level encryption; AES-256-GCM for backup files; encryption key management with rotation; no plaintext ePHI storage',
+      controls: 'PostgreSQL volume-level encryption; AES-256-GCM for backup files; encryption keys derived from ENCRYPTION_MASTER_KEY in the deployment settings; the API has no key rotation; no plaintext ePHI storage',
       residualRisk: 'Pending review of deployed at-rest configuration and recovery evidence.',
     },
     'FEAT-151': {

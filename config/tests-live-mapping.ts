@@ -9,12 +9,6 @@ export const TESTS_LIVE_MAPPINGS: TestLiveMapping[] = [
   // ─── Setup scripts (00–09) ────────────────────────────────────────────────
 
   {
-    scriptPath: 'scripts/setup/00a-cleanup-previous-runs.ts',
-    description: 'Cleanup previous test runs (FK-safe cascade delete)',
-    testCaseIds: ['PQM-001'],
-    domain: 'test-infrastructure',
-  },
-  {
     scriptPath: 'scripts/setup/00-register-organization.ts',
     description: 'Organization registration and admin user creation',
     testCaseIds: ['OQ-002', 'OQ-001'],
@@ -37,18 +31,6 @@ export const TESTS_LIVE_MAPPINGS: TestLiveMapping[] = [
     description: 'eCRF template creation with branching, validation, and workflow fields',
     testCaseIds: ['PQM-007', 'OQ-043', 'PQM-011'],
     domain: 'forms',
-  },
-  {
-    scriptPath: 'scripts/setup/04-fork-ecrfs-validation.ts',
-    description: 'Validation eCRF state aliasing for downstream scripts',
-    testCaseIds: ['OQ-043'],
-    domain: 'forms',
-  },
-  {
-    scriptPath: 'scripts/setup/05-fork-ecrfs-workflow.ts',
-    description: 'Workflow eCRF state aliasing for downstream scripts',
-    testCaseIds: ['PQM-008'],
-    domain: 'workflows',
   },
   {
     scriptPath: 'scripts/setup/06-create-study.ts',
@@ -146,7 +128,7 @@ export const TESTS_LIVE_MAPPINGS: TestLiveMapping[] = [
   {
     scriptPath: 'scripts/testing/16-data-locking-process.ts',
     description: 'Data lock lifecycle: freeze, lock, unlock at form/event/subject level',
-    testCaseIds: ['OQ-051', 'OQ-052', 'OQ-053', 'OQ-054', 'OQ-055', 'PQM-017', 'PQM-018', 'PQM-019'],
+    testCaseIds: ['OQ-051', 'OQ-052', 'OQ-053', 'PQM-017', 'PQM-018'],
     domain: 'data-locks',
   },
   {
@@ -184,12 +166,6 @@ export const TESTS_LIVE_MAPPINGS: TestLiveMapping[] = [
     description: 'Analytics dashboard APIs and required field toggle validation',
     testCaseIds: ['OQ-043', 'OQ-044', 'PQM-007'],
     domain: 'analytics',
-  },
-  {
-    scriptPath: 'scripts/testing/23-bugfix-verification-test.ts',
-    description: 'Regression: SOAP dedup, dropdown save, user isolation, visit snapshots',
-    testCaseIds: ['OQ-049', 'PQM-005', 'PQM-006', 'PQM-007'],
-    domain: 'regression',
   },
   {
     scriptPath: 'scripts/testing/24-detailed-fix-verification.ts',
@@ -372,6 +348,27 @@ export const TESTS_LIVE_MAPPINGS: TestLiveMapping[] = [
     domain: 'queries',
   },
 
+  // ─── Single checks with their own arguments ───────────────────────────────
+
+  {
+    scriptPath: 'scripts/verify-data-lock-enforcement.ts',
+    description: 'Form lock, freeze and subject lock refuse an edit and the value stays; the form takes an edit again after unlock and unfreeze',
+    testCaseIds: ['OQ-051', 'OQ-052', 'PQM-018'],
+    domain: 'data-locks',
+  },
+  {
+    scriptPath: 'scripts/verify-dual-sign-study-lock.ts',
+    description: 'Study lock with two signers: the first signer cannot confirm, a second signer locks the study',
+    testCaseIds: ['PQM-019'],
+    domain: 'data-locks',
+  },
+  {
+    scriptPath: 'scripts/verify-audit-chain.ts',
+    description: 'Audit hash-chain verification: a valid chain, or the break after a controlled change in the database',
+    testCaseIds: ['OQ-133'],
+    domain: 'audit-trail',
+  },
+
   // ─── Utility/runner scripts ───────────────────────────────────────────────
 
   {
@@ -391,50 +388,6 @@ export const TESTS_LIVE_MAPPINGS: TestLiveMapping[] = [
     description: 'Query test data setup: complex eCRFs with table/select/combobox fields',
     testCaseIds: ['PQM-007', 'OQ-050'],
     domain: 'test-infrastructure',
-  },
-  // ─── Deviation engine live scripts (coverage pointers for OQ suite 13) ─────
-
-  {
-    scriptPath: 'scripts/deviation-engine/90-deviation-engine-live.ts',
-    description: 'Deviation engine end to end: an imported bundle arms the engine, a form save detects at submit time, an unevaluated subject is never clean, a save is never blocked',
-    testCaseIds: ['OQ-206', 'OQ-207', 'OQ-209'],
-    domain: 'deviation-engine',
-  },
-  {
-    scriptPath: 'scripts/deviation-engine/91-visit-identity-regression.ts',
-    description: 'Visit identity regression: a re-evaluated subject who attended every visit logs no fabricated missed-visit deviation',
-    testCaseIds: ['OQ-208', 'OQ-211'],
-    domain: 'deviation-engine',
-  },
-  {
-    scriptPath: 'scripts/deviation-engine/92-preflight-normalization.ts',
-    description: 'Visit preflight keeps "no timing requirement" apart from "could not be matched", a coverage gap',
-    testCaseIds: ['OQ-209'],
-    domain: 'deviation-engine',
-  },
-  {
-    scriptPath: 'scripts/deviation-engine/93-outcome-vocabulary.ts',
-    description: 'Per-subject outcome rows, the second record of every deviation, speak the study vocabulary',
-    testCaseIds: ['OQ-207'],
-    domain: 'deviation-engine',
-  },
-  {
-    scriptPath: 'scripts/deviation-engine/94-deviation-provenance.ts',
-    description: 'Protocol provenance: a deviation rule answers with the protocol text and where it sits',
-    testCaseIds: ['OQ-206'],
-    domain: 'deviation-engine',
-  },
-  {
-    scriptPath: 'scripts/deviation-engine/95-deviation-task-chain.ts',
-    description: 'A detected deviation raises its configured task through deviation.logged and the cron, one task per deviation',
-    testCaseIds: ['OQ-214'],
-    domain: 'deviation-engine',
-  },
-  {
-    scriptPath: 'scripts/deviation-engine/96-manual-protocol-link.ts',
-    description: 'Manual protocol source browse and link for a study fingerprint matching cannot link',
-    testCaseIds: ['OQ-206'],
-    domain: 'deviation-engine',
   },
   {
     scriptPath: 'scripts/31-run-all.ts',
@@ -456,8 +409,8 @@ export const TESTS_LIVE_MAPPINGS: TestLiveMapping[] = [
   },
   {
     scriptPath: 'scripts/testing/test-visit-copy.ts',
-    description: 'Visit and eCRF copy-to-patient pipeline with data isolation',
-    testCaseIds: ['PQM-006', 'PQM-007', 'OQ-049'],
+    description: 'An enrolled patient gets every scheduled visit of the study, with forms',
+    testCaseIds: ['PQM-006'],
     domain: 'data-entry',
   },
   {

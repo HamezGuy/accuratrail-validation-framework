@@ -13,7 +13,7 @@
     "inventoryVersion": { "description": "The date the inventory's statements and probes were last read at the repository heads.", "type": "string", "minLength": 1 },
     "platformRoot": { "description": "The absolute directory the repositories were resolved under (--platform-root, by default the parent of the EDC workspace).", "type": "string", "minLength": 1 },
     "evidencePlan": {
-      "description": "The plan the evidence came from, or null when none was given (every system then shows its gap).",
+      "description": "The plan the evidence came from, or null when none was given (the status of every system is then gap).",
       "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/evidencePlan" }]
     },
     "e6r3": { "$ref": "#/definitions/e6r3" },

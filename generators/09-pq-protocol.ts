@@ -143,7 +143,7 @@ function subjectEnrollmentCases(): PqTestCase[] {
       preconditions:
         'Organization registered, study created with visits and forms, coordinator logged in',
       steps: [
-        'Register organization if not done (POST /api/organizations).',
+        'Register organization if not done (POST /api/organizations/register).',
         'Create study with full config.',
         'Navigate to subject enrollment.',
         'Complete 3-step enrollment wizard (demographics, eligibility verification, consent).',
@@ -410,9 +410,9 @@ function dataClosureCases(): PqTestCase[] {
       riskLevel: 'Critical',
       preconditions: 'Subject with completed and signed forms, DM logged in',
       steps: [
-        'POST /api/data-locks to freeze subject casebook.',
+        'POST /api/data-locks/freeze/subject/:id to freeze the casebook.',
         'Attempt to edit frozen form data.',
-        'Verify edit rejected (403/409).',
+        'Verify edit rejected (423).',
         'Verify unfreeze is possible through proper workflow.',
         'Verify audit trail for freeze action.',
       ],
@@ -428,7 +428,7 @@ function dataClosureCases(): PqTestCase[] {
       riskLevel: 'Critical',
       preconditions: 'Frozen subject casebook',
       steps: [
-        'POST /api/data-locks to escalate to full lock.',
+        'POST /api/data-locks/subject/:studySubjectId to escalate to full lock.',
         'Attempt any modification (edit, query, new entry).',
         'Verify all rejected.',
         'Verify lock is more restrictive than freeze.',
@@ -443,7 +443,7 @@ function dataClosureCases(): PqTestCase[] {
       requirement: 'FRS-LOCK-003',
       cfr: '§11.10(a) — Validation',
       riskLevel: 'Critical',
-      preconditions: 'All subjects in study have completed data, DM logged in',
+      preconditions: 'Every form of the study is locked, an administrator or investigator of the study is logged in',
       steps: [
         'Initiate study-level database lock.',
         'Verify all subject casebooks locked.',

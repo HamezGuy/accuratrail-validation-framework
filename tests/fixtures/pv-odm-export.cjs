@@ -1,7 +1,7 @@
 'use strict';
 
 // Run in the EDC checkout using its TypeScript loader. Only the database,
-// SOAP boundary, logger and clock are replaced. EDC serializes every XML byte.
+// logger and clock are replaced. EDC serializes every XML byte.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -51,7 +51,6 @@ replace('./src/config/database.ts', { pool: { async connect() {
   return { query: async sql => ({ rows: snapshotRows(sql) }), release() { releases++; } };
 } } });
 replace('./src/config/logger.ts', { logger: { info() {}, debug() {}, warn() {}, error() {} } });
-replace('./src/services/soap/soapClient.ts', { getSoapClient() { throw new Error('Unexpected SOAP call'); } });
 
 async function exportSnapshots() {
   const { buildFullOdmExport } = fromEdc('./src/services/export/export.service.ts');

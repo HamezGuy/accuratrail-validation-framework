@@ -281,8 +281,8 @@ others, the four `BACKUP_` keys). A key named only in a comment is not set:
 setting, is no longer listed.
 IQ-035 checks every `file:vendor/*.tgz` dependency of the API against the
 receipt beside its archive (package, file name, byte count, SHA-256 and
-integrity) and the lockfile's integrity; the interop archive, which has no
-receipt, fails it. IQ-001 passes only when `GET /health` reports a `version`
+integrity) and the lockfile's integrity; an archive without a receipt fails
+it. IQ-001 passes only when `GET /health` reports a `version`
 equal to `SYSTEM_INFO.version` (`config/system-info.ts`, the EDC API's
 `APP_VERSION` label); another or no version fails `VERSION_MISMATCH`. The IQ
 protocol has 36 cases. IQ-036 checks the actual target-reported API, frontend, core and training identities against the selected release. Independent review covers the deployed image and assets, listener route, and effective settings. The runner records a result for each: a check group
@@ -320,8 +320,9 @@ Live runners also require the release they qualify: `--release-api`,
 `sha256:<64 hex>` container image ID of the deployed component. The run reads the
 target's `GET /health` before any runner and records what it reports. When that
 body carries `release.api`, `release.ui` or `release.core`, each must equal the
-operator input or no runner starts; today the API reports only its semantic
-version, so the identity is the operator's input and is labelled as such.
+operator input or no runner starts. The API reports its version label, and on
+ECS the image it was started from as `release.api`; it reports no other
+component, so those identities are the operator's input and are labelled as such.
 
 `--release-training` states the training service release the same way. The UI,
 core and training also take `none` for a component that is not deployed;
@@ -360,7 +361,7 @@ helper the parity contract test reads too). `apiContracts` is the API's
 shared-types and interop builds, read with `git show` at the `--release-api`
 commit in the workspace API checkout, never at its HEAD; an image ID, or a
 commit the checkout does not hold, records `not resolved` and why. An archive
-without a receipt reads `no receipt` (the API's interop 0.3.0 has none yet). The
+without a receipt reads `no receipt`. The
 package manifest's `framework` member carries `sharedTypes` too, and the master
 evidence index, the validation summary (12) and the execution records (20) print
 the builds.
@@ -579,9 +580,11 @@ HEAD`, `git status --porcelain --untracked-files=no`). For each system the
 summary quotes the line that states its qualification status from the current
 bytes, with the file's SHA-256 and line number ("statement not found:
 inventory stale" when the literal moved), evaluates the gap probes (`contains`
-keeps a gap open while its literal is present, `absent` while it is absent; a
-gap without a probe is stated and re-verified at review), and names each gap's
-plan item. The word "qualified" is never a status: a system shows "evidence
+keeps a gap open while its literal is present, `absent` while it is absent), and
+names each gap's plan item. A gap that no file can show (work that people do, or
+a state kept outside the repositories) has no probe; it is stated and
+re-verified at review. A closed gap leaves the inventory, so a system
+may have none recorded. The word "qualified" is never a status: a system shows "evidence
 present, unapproved" when an admitted evidence entry verified or matched by
 hash, else "gap"; approval is QA's act in the eTMF.
 
@@ -600,7 +603,7 @@ not match is shown as `mismatch`, a file or package that cannot be read as
 is then retained only under `runs/validation-packages` of the synthetic data
 root, and a scratch run is stamped synthetic and not retained. A retained
 package copies the plan to `inputs/platform-evidence-plan.json`, and the
-summary reads that copy. Without a plan every system shows its gap.
+summary reads that copy. Without a plan the status of every system is "gap".
 
 The summary also compares the EDC API release of each cited OQ package with
 the release a cited O-7 import recorded in PQT-005 (`same` only when every OQ
@@ -879,16 +882,17 @@ training, frontend and API installations. A missing verifier, archive or
 receipt fails the case naming its path. IQ-005 compares the frontend's
 `@angular/core` major with `config/system-info.ts` (20), IQ-006 reads the
 TypeScript major of the API and the frontend. Sibling checkouts resolve through
-`collectors/workspace-paths.ts` (`resolveFrontendRoot`, `resolveSharedTypesRoot`
-beside the API, interop, tests-live and training resolvers), and the shared
-types collector reads the declaration files of the build the API installs, as
-its `release-manifest.json` lists them. `npm run test:cross-repo` also runs
-IQ-005, IQ-006 and IQ-008 on the real trees.
+`collectors/workspace-paths.ts`. `npm run test:cross-repo` also runs IQ-005,
+IQ-006, IQ-008, DR-003 and DR-004 on the real trees, and fails when a generated
+document names an API route, with the method it states, or a service, middleware
+or controller file that the EDC does not have. The calls that the protocols make
+to see them refused are listed in that test, which fails when the EDC gains a
+route for one of them.
 
 ## Architecture
 
 - **config/** — Human-editable system metadata, regulatory scope, risk ratings
-- **collectors/** — Read-only codebase introspection (routes, services, migrations, SOPs, tests)
+- **collectors/** — Read-only codebase introspection (routes, start-up tables, SOPs)
 - **generators/** — Document generators producing formal markdown from collector data
 - **runners/** — Live test executors for IQ/OQ/PQ evidence capture
 - **runners/benchmark-evidence.ts**: Offline reconstructed CommandCenter evidence and scoped read-only native P13 attachment, preserving each authoritative evaluator's metrics; `SUMMARY_CONTRACTS` holds, per summary contract, its reconstruction entry, wait, metrics binding and derivation (the O-7 PQT cases here)

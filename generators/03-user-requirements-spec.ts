@@ -282,7 +282,7 @@ function buildDetailedDescriptions(): DetailedDescription[] {
         'The audit trail must be accessible and readable for the full retention period. This requires both ' +
         'physical storage durability and format readability over time.',
       planned: [
-        gap('Retention policy configuration', 'DR-003 only keyword-checks retention-manager.service.ts.'),
+        gap('Retention policy configuration', 'DR-003 reads the source only: the days each backup type is kept and the legal-hold check of the cleanup. How long clinical records are kept is a records procedure without an automated check.'),
         gap('No automatic purge of audit tables', 'No executed case exists.'),
         gap('Long-term retention simulation', 'PQ-036 to PQ-039 re-read only within the same run.'),
       ],

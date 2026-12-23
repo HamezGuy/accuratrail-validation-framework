@@ -85,8 +85,8 @@ FEATURE_DATA.set('FEAT-002', {
 
 FEATURE_DATA.set('FEAT-003', {
   intendedUse:
-    'Enforces password complexity requirements, bcrypt hashing with configurable work factor, password history tracking, ' +
-    'and expiration policies to prevent unauthorized access through weak or compromised credentials. ' +
+    'Enforces password complexity requirements, bcrypt hashing, password history tracking, ' +
+    'and a password expiration that PASSWORD_EXPIRY_DAYS switches on, to prevent unauthorized access through weak or compromised credentials. ' +
     'Implements safeguards required by 21 CFR Part 11 §11.10(d) and HIPAA §164.312(d).',
   analysisText:
     'High Process Risk because weak password controls directly enable unauthorized access to ePHI and regulated ' +
@@ -94,8 +94,8 @@ FEATURE_DATA.set('FEAT-003', {
     'and integrity of clinical trial data, potentially resulting in a quality problem that impacts patient safety.',
   testType: 'Robust Scripted Testing (per CSA Guidance Table 1)',
   implFiles: [
-    ['libreclinicaapi/src/services/database/auth.service.ts', 'Password validation logic, bcrypt hashing, history tracking, expiry enforcement'],
-    ['libreclinicaapi/src/routes/auth.routes.ts', 'Joi schemas enforcing password complexity on registration and change endpoints'],
+    ['libreclinicaapi/src/services/database/auth.service.ts', 'Password change, history of the last 5 passwords, password age check when PASSWORD_EXPIRY_DAYS is set'],
+    ['libreclinicaapi/src/utils/password.util.ts', 'Password complexity policy, bcrypt hashing through the shared auth package'],
   ],
   activities: [
     covered('Password below minimum length is rejected with HTTP 400 and descriptive error', ['OQ-004', 'OQ-093'],

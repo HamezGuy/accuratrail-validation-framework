@@ -1,131 +1,86 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { globSync } from 'glob';
+import ts from 'typescript';
 import { resolveLibreclinicaApiRoot } from './workspace-paths';
-
-export interface ColumnDef {
-  name: string;
-  type: string;
-}
-
-export type TableClassification =
-  | 'audit'
-  | 'signature'
-  | 'clinical_data'
-  | 'access_control'
-  | 'phi'
-  | 'system'
-  | 'workflow';
 
 export interface TableEntry {
   table: string;
-  columns: ColumnDef[];
-  isExtension: boolean;
-  classification: TableClassification;
+  /** The file that declares the table, relative to the API checkout. */
   sourceFile: string;
 }
 
-const CLASSIFICATION_RULES: { match: RegExp; classification: TableClassification }[] = [
-  { match: /audit|trail/i, classification: 'audit' },
-  { match: /signature|esign/i, classification: 'signature' },
-  { match: /user|role|permission|session|login|credential|token/i, classification: 'access_control' },
-  { match: /patient|subject|consent|phi|demographic/i, classification: 'phi' },
-  { match: /workflow|task|sdv|review|assignment/i, classification: 'workflow' },
-  { match: /form|crf|event|visit|query|lock|freeze|randomiz|rule|validation|transfer|wound|ae|epro/i, classification: 'clinical_data' },
-];
+/** The module the API runs at start-up: the ordered list of migrations, most of them imported. */
+const STARTUP_SCHEMA = 'src/config/migrations.ts';
+
+/** Lines and blocks that hold only a comment, in TypeScript and in SQL. */
+const COMMENTS = /^[ \t]*(?:\/\/|--).*$|^[ \t]*\/\*[\s\S]*?\*\//gm;
+
+/** The table name is optional, so that a declaration the collector cannot read is found as well. */
+const DECLARATION = /\bCREATE\s+(?:UNLOGGED\s+|FOREIGN\s+)?TABLE\b(?:\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?(?:(\w+)|\$\{(\w+)\})\s*\()?/gi;
 
 /**
- * Reads libreclinicaapi/src/config/migrations.ts and all .sql files
- * in libreclinicaapi/migrations/ to extract table definitions.
+ * Every table the API's start-up declares, by name: in STARTUP_SCHEMA, in the modules of the checkout it
+ * imports and in the SQL files they read; temporary tables are left out. A file, a table name or the name of
+ * an SQL file that cannot be read is an error, so a shorter list never passes for the schema.
  */
 export function collectMigrations(workspaceRoot: string): TableEntry[] {
-  const entries: TableEntry[] = [];
-  const seen = new Set<string>();
-  const apiRoot = resolveLibreclinicaApiRoot(workspaceRoot);
-
-  const migrationTs = path.join(apiRoot, 'src', 'config', 'migrations.ts');
-  collectFromFile(migrationTs, 'config/migrations.ts', entries, seen);
-
-  const sqlDir = path.join(apiRoot, 'migrations');
-  const sqlPattern = path.join(sqlDir, '*.sql').replace(/\\/g, '/');
-
-  let sqlFiles: string[];
-  try {
-    sqlFiles = globSync(sqlPattern);
-  } catch {
-    sqlFiles = [];
-  }
-
-  for (const sqlFile of sqlFiles) {
-    const relFile = path.relative(apiRoot, sqlFile).replace(/\\/g, '/');
-    collectFromFile(sqlFile, relFile, entries, seen);
-  }
-
-  return entries;
-}
-
-function collectFromFile(
-  filePath: string,
-  sourceLabel: string,
-  entries: TableEntry[],
-  seen: Set<string>,
-): void {
-  let content: string;
-  try {
-    content = fs.readFileSync(filePath, 'utf-8');
-  } catch {
-    return;
-  }
-
-  const createTableRe =
-    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?(\w+)\s*\(([\s\S]*?)\);/gi;
-
-  let match: RegExpExecArray | null;
-  while ((match = createTableRe.exec(content)) !== null) {
-    const tableName = match[1].toLowerCase();
-    if (seen.has(tableName)) continue;
-    seen.add(tableName);
-
-    const columnsBlock = match[2];
-    const columns = parseColumns(columnsBlock);
-
-    entries.push({
-      table: tableName,
-      columns,
-      isExtension: tableName.startsWith('acc_'),
-      classification: classifyTable(tableName),
-      sourceFile: sourceLabel,
-    });
-  }
-}
-
-function parseColumns(block: string): ColumnDef[] {
-  const columns: ColumnDef[] = [];
-  const lines = block.split('\n');
-
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('--')) continue;
-
-    if (/^(PRIMARY\s+KEY|UNIQUE|CHECK|CONSTRAINT|FOREIGN\s+KEY|CREATE\s+INDEX)/i.test(line)) {
-      continue;
-    }
-
-    const colRe = /^(\w+)\s+(SERIAL|BIGSERIAL|SMALLSERIAL|INTEGER|BIGINT|SMALLINT|NUMERIC|DECIMAL|REAL|DOUBLE PRECISION|BOOLEAN|TEXT|VARCHAR\([^)]*\)|CHAR\([^)]*\)|DATE|TIME|TIMESTAMP(?:\s+WITH(?:OUT)?\s+TIME\s+ZONE)?|INTERVAL|UUID|JSON|JSONB|BYTEA|XML|INET|CIDR|MACADDR|BIT|BIT\s+VARYING\([^)]*\)|INT)/i;
-    const m = colRe.exec(line);
-    if (m) {
-      columns.push({ name: m[1].toLowerCase(), type: m[2].toUpperCase() });
+  const sources = startupSources(resolveLibreclinicaApiRoot(workspaceRoot));
+  const declaredIn = new Map<string, string>();
+  for (const [sourceFile, text] of sources) {
+    for (const { 1: name, 2: placeholder, index } of text.matchAll(DECLARATION)) {
+      if (!name && !placeholder) {
+        throw new Error(`${sourceFile} declares a table in a form the collector cannot read: ${text.slice(index, index + 80).replace(/\s+/g, ' ')}`);
+      }
+      for (const table of name ? [name.toLowerCase()] : passedNames(placeholder, sourceFile, sources)) {
+        if (!declaredIn.has(table)) declaredIn.set(table, sourceFile);
+      }
     }
   }
-
-  return columns;
+  return [...declaredIn].sort(([a], [b]) => a.localeCompare(b)).map(([table, sourceFile]) => ({ table, sourceFile }));
 }
 
-function classifyTable(tableName: string): TableClassification {
-  for (const rule of CLASSIFICATION_RULES) {
-    if (rule.match.test(tableName)) {
-      return rule.classification;
+/** The text, without comments, of every file the start-up schema consists of, by its path in the API checkout. */
+function startupSources(apiRoot: string): Map<string, string> {
+  const sources = new Map<string, string>();
+  const pending = [STARTUP_SCHEMA];
+  for (const file of pending) {
+    if (sources.has(file)) continue;
+    const text = fs.readFileSync(path.join(apiRoot, file), 'utf-8').replace(COMMENTS, '');
+    sources.set(file, text);
+    if (!file.endsWith('.ts')) continue;
+    const folder = path.posix.dirname(file);
+    for (const { fileName } of ts.preProcessFile(text).importedFiles) {
+      if (fileName.startsWith('.')) pending.push(importedFile(apiRoot, path.posix.join(folder, fileName)));
+    }
+    const sqlFiles = [...text.matchAll(/\b(?:join|resolve)\(\s*__dirname\s*,([^)]*\.sql['"])\s*\)/g)];
+    if (sqlFiles.length !== [...text.matchAll(/\.sql['"`]/g)].length) throw new Error(`${file} names an SQL file in a form the collector cannot read`);
+    for (const [, parts] of sqlFiles) {
+      pending.push(path.posix.join(folder, ...[...parts.matchAll(/['"]([^'"]+)['"]/g)].map(part => part[1])));
     }
   }
-  return 'system';
+  return sources;
+}
+
+/** The file an import names: a module, a folder's index, or a data file with its extension. */
+function importedFile(apiRoot: string, specifier: string): string {
+  const candidates = [`${specifier}.ts`, `${specifier}/index.ts`, specifier];
+  return candidates.find(file => fs.existsSync(path.join(apiRoot, file))) ?? candidates[0];
+}
+
+/** The names of a table declared as `CREATE TABLE ${key} (`: every call of a function the declaring module
+ * exports passes one under that key, as a string constant of the calling module. */
+function passedNames(key: string, declaring: string, sources: Map<string, string>): string[] {
+  const names: string[] = [];
+  for (const [, maker] of sources.get(declaring)!.matchAll(/\bexport function (\w+)/g)) {
+    const calls = new RegExp(`(?<!function )\\b${maker}\\((?:\\{[^{}]*?\\b${key}:\\s*(\\w+))?`, 'g');
+    for (const [caller, text] of sources) {
+      for (const [, constant] of text.matchAll(calls)) {
+        const name = constant && new RegExp(`\\bconst ${constant}\\s*=\\s*'(\\w+)'`).exec(text)?.[1];
+        if (!name) throw new Error(`${caller} calls ${maker} without a table name the source states`);
+        names.push(name);
+      }
+    }
+  }
+  if (names.length === 0) throw new Error(`${declaring} declares a table that no caller names`);
+  return names;
 }

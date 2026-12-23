@@ -6,6 +6,8 @@ import * as os from 'node:os';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fork, spawnSync } from 'node:child_process';
+import { collectMigrations } from '../collectors/migration-collector';
+import { collectRoutes } from '../collectors/route-collector';
 import { defaultPlatformRoot, defaultWorkspaceRoot, resolveFrontendRoot, resolveLibreclinicaApiRoot, resolveTrainingModuleRoot } from '../collectors/workspace-paths';
 import { buildPlatformSummary } from '../generators/22-platform-validation-summary';
 import { SYSTEM_INFO } from '../config/system-info';
@@ -17,8 +19,9 @@ import { EDC_SIGNATURE_MEANINGS, RECIPIENT_ROLE_NAMES, ta3LedgerProblems, TA3_LE
 import { RECIPIENT_ROLES } from '../runners/ta3-oq-plan';
 import { DEVIATION_DETECTION_CONTRACT, DEVIATION_MACHINE_CLASSES, DEVIATION_RECONSTRUCTION_ENTRY, TA3_PQ_CASES } from '../config/ta3-pq-cases';
 import { importBenchmarkEvidence } from '../runners/benchmark-evidence';
+import { run as runDr } from '../runners/dr-runner';
 import { loadRunnerEvidence, mappedCaseState } from '../generators/helpers/evidence-linker';
-import { temporaryDirectory } from './generated-documents';
+import { generateAllDocuments, temporaryDirectory } from './generated-documents';
 
 // Checks against sibling checkouts of the estate (npm run test:cross-repo). A
 // missing sibling file fails the check and names its path. The only skip is a
@@ -114,6 +117,56 @@ test('on the real trees IQ-005, IQ-006 and IQ-008 pass for the API, the UI and t
     [['api', edc, true], ['ui', ui, true], ['validation-framework', root, true]]);
 });
 
+test('on the real API tree DR-003 reads the backup periods and the legal-hold check, and DR-004 the backup schedule', async t => {
+  const rows = await runDr(temporaryDirectory(t, 'accura-dr-cross-'), 'http://127.0.0.1:9', defaultWorkspaceRoot());
+  for (const id of ['DR-003', 'DR-004']) {
+    const row = rows.find(entry => entry.testCaseId === id);
+    assert.ok(row?.passed, `${id}: ${row?.notes ?? 'not recorded'}`);
+  }
+});
+
+test('every API route the documents name exists in the EDC API with the method they state, and every service, middleware and controller file exists', t => {
+  const workspace = defaultWorkspaceRoot();
+  const edc = resolveLibreclinicaApiRoot(workspace);
+  // app.ts imports or requires each router file, then mounts it under its prefix.
+  const app = sibling(path.join(edc, 'src', 'app.ts')).toString('utf8');
+  const routerFile = new Map<string, string>();
+  for (const [, imported, required, file] of app.matchAll(/(?:import ([^;]+?) from |(?:const|let) ([^=;]+?) = require\()'\.\/routes\/([\w.-]+)'/g)) {
+    for (const [name] of (imported ?? required).matchAll(/\w+/g)) routerFile.set(name, `${file}.ts`);
+  }
+  // A parameter matches a parameter of any name; every other part of a route matches only itself.
+  const shape = (route: string) => route.split('/').filter(Boolean).map(part => /^[:{<]/.test(part) ? ':' : part).join('/');
+  const collected = collectRoutes(workspace);
+  const routes = new Set<string>();
+  for (const [, prefix, rest] of app.matchAll(/app\.use\('(\/api\/[^']+)',([^\n]*)/g)) {
+    const required = /require\('\.\/routes\/([\w.-]+)'\)/.exec(rest)?.[1];
+    const file = required ? `${required}.ts` : [...rest.matchAll(/\w+/g)].map(([name]) => routerFile.get(name)).find(Boolean);
+    for (const route of collected.filter(entry => entry.file === file)) routes.add(`${route.method.toUpperCase()} ${shape(`${prefix}/${route.path}`)}`);
+  }
+  assert.ok(routes.size > 500, `only ${routes.size} routes read from ${edc}`);
+  const files = new Set([edc, resolveFrontendRoot(workspace)]
+    .flatMap(checkout => fs.readdirSync(path.join(checkout, 'src'), { recursive: true, encoding: 'utf8' })).map(file => path.basename(file)));
+
+  // The protocols make these calls to see them refused, so the EDC must not have them.
+  const refused = ['GET api/nonexistent', 'POST api/audit',
+    ...['PUT', 'PATCH', 'DELETE'].flatMap(method => [`${method} api/audit/:`, `${method} api/deviation-engine/evaluations/:`])];
+  assert.deepEqual(refused.filter(call => routes.has(call)), [], 'the EDC has a route for a call the protocols expect it to refuse');
+
+  const unknown = new Set<string>();
+  for (const [document, text] of generateAllDocuments(temporaryDirectory(t, 'accura-document-names-'))) {
+    // One or more methods, when the document states them, then the route: "PUT, PATCH and DELETE on /api/...".
+    for (const [, stated, named] of text.matchAll(/(?:\b((?:GET|POST|PUT|PATCH|DELETE)(?:(?:, | and | or |\/)(?:GET|POST|PUT|PATCH|DELETE))*) (?:request )?(?:on |to )?)?(?<![\w/])(\/api\/[\w:\-/{}<>*]*)/g)) {
+      const route = shape(named.replace(/[/:]+$/, ''));
+      const known = (method: string) => routes.has(`${method} ${route}`) || refused.includes(`${method} ${route}`);
+      if (stated ? !stated.match(/[A-Z]+/g)!.every(known) : !['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].some(known)) unknown.add(`${document}: ${stated ? `${stated} ` : ''}${named}`);
+    }
+    for (const [file] of text.matchAll(/(?<![\w-])[\w-]+\.(?:service|middleware|controller|guard)\.ts\b/g)) {
+      if (!files.has(file)) unknown.add(`${document}: ${file}`);
+    }
+  }
+  assert.deepEqual([...unknown], []);
+});
+
 test('served native API image observation flows into IQ-036 and leaves unobserved components unqualified', async t => {
   let cleanDirectory: () => void;
   const cwd = temporaryDirectory({after: cleanup => { cleanDirectory = cleanup; }}, 'accura-native-app-');
@@ -160,10 +213,8 @@ test('served native API image observation flows into IQ-036 and leaves unobserve
 });
 
 test('on the real trees IQ-034 lists the dead production settings of map/repo-runtime.md 5.4 and IQ-035 verifies every vendored receipt', () => {
-  // IQ-034 lists open EDC defects (RT-20); when the EDC fixes one, update this block. F17-09 (the interop archive had no
-  // receipt) was fixed at libreclinicaapi 07be4a02: both interop 0.3.0 archives carry byte-reproduced receipts.
-  // libreclinicaapi 84cf4e20 (PLAN-26 S-09) stopped setting STRICT_VALIDATION_RULE_SIGNATURES and names it only in a
-  // comment, so IQ-034 must no longer list it.
+  // IQ-034 lists open EDC defects (RT-20); when the EDC fixes one, update this block. The EDC example names
+  // STRICT_VALIDATION_RULE_SIGNATURES only in a comment, so IQ-034 must not list it. Every vendored archive has its receipt.
   const workspace = defaultWorkspaceRoot();
   const edc = resolveLibreclinicaApiRoot(workspace);
   sibling(path.join(edc, '.env.production.example'));
@@ -184,20 +235,12 @@ test('on the real trees IQ-034 lists the dead production settings of map/repo-ru
 // TA3 profile block whenever TA3 is offered, fail by name until those items land, so the coordinator sees what is
 // missing. The W-1 core EDC profile block holds the native to no partial TA3 claim.
 
-/** The tables the EDC's src creates (CREATE TABLE, with or without IF NOT EXISTS), read with git grep over tracked files. */
-function edcCreatedTables(edc: string): Set<string> {
-  const found = spawnSync('git', ['-C', edc, 'grep', '-h', '-o', '-i', '-E', 'CREATE TABLE (IF NOT EXISTS )?"?[a-z_.]*acc_[a-z0-9_]+', '--', 'src'], { encoding: 'utf8' });
-  assert.equal(found.error, undefined, `git grep could not read ${edc}`);
-  assert.ok(found.status === 0 || found.status === 1, `git grep failed in ${edc}: ${found.stderr}`);
-  return new Set([...found.stdout.matchAll(/(acc_[a-z0-9_]+)/g)].map(match => match[1]));
-}
-
-test('every non-late table of the TA3 inspection coverage list is created by the EDC at the sibling head', () => {
-  const edc = resolveLibreclinicaApiRoot(defaultWorkspaceRoot());
-  sibling(path.join(edc, 'package.json'));
-  const created = edcCreatedTables(edc);
-  const missing = TA3_INSPECTION_COVERAGE.filter(entry => !entry.late && !created.has(entry.table)).map(entry => entry.table);
-  assert.deepEqual(missing, [], `no CREATE TABLE in ${edc}/src for ${missing.join(', ')}`);
+test('the table list of the design specification follows the EDC\'s start-up and holds every non-late table of the TA3 inspection coverage list', () => {
+  const declared = new Set(collectMigrations(defaultWorkspaceRoot()).map(entry => entry.table));
+  // One table of each form: declared in a module, in an SQL file a module reads, and under a name its caller passes.
+  const forms = ['acc_arm_lifecycle_event', 'acc_study_definition_revision', 'acc_edc_return_rationale_start'];
+  const missing = [...forms, ...TA3_INSPECTION_COVERAGE.filter(entry => !entry.late).map(entry => entry.table)].filter(table => !declared.has(table));
+  assert.deepEqual(missing, [], `EDC start-up declares no table ${missing.join(', ')}`);
 });
 
 interface NativeInspectionProbe {

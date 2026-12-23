@@ -13,19 +13,16 @@ const root = path.resolve(__dirname, '..');
 const SUPERSEDED = new RegExp(`E6\\s?\\(R${2}\\)`, 'i');
 const STATUS_ROW = `| ${ICH_E6_R3.citation} Section References | ${E6_R3_SECTION_STATUS} |`;
 
+/** The tracked files of the working tree. Git still lists a deleted file until the deletion is committed. */
 function trackedFiles(): string[] {
   return execFileSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'utf8', windowsHide: true })
-    .split('\0').filter(Boolean);
+    .split('\0').filter(file => file && fs.existsSync(path.join(root, file)));
 }
 
 test('no tracked file outside vendor/ cites the superseded ICH E6 revision', () => {
   const files = trackedFiles().filter(file => !file.startsWith('vendor/'));
   assert.ok(files.length > 50, 'git lists the tracked files');
-  const offenders = files.filter(file => {
-    const full = path.join(root, file);
-    return fs.existsSync(full) && SUPERSEDED.test(fs.readFileSync(full, 'utf8'));
-  });
-  assert.deepEqual(offenders, []);
+  assert.deepEqual(files.filter(file => SUPERSEDED.test(fs.readFileSync(path.join(root, file), 'utf8'))), []);
 });
 
 test('a documents-only generation cites ICH E6(R3) only and states the verification status in every document', t => {

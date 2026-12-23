@@ -17,31 +17,6 @@ const DOC_YEAR = new Date().getFullYear();
 
 type FRS = [string, string, string, string, string];
 
-interface RouteData {
-  file: string;
-  method: string;
-  path: string;
-  middlewares: string[];
-  controllerRef: string;
-}
-
-let routes: Array<{
-  file: string;
-  method: string;
-  path: string;
-  middlewares: string[];
-  controllerRef: string;
-}> = [];
-
-function loadRoutes(workspaceRoot: string): RouteData[] {
-  try {
-    routes = require('../collectors/route-collector').collectRoutes(workspaceRoot);
-    return routes as RouteData[];
-  } catch {
-    return [];
-  }
-}
-
 function authFrs(): FRS[] {
   return [
     ['FRS-001', 'URS-001', 'System shall authenticate users via username + password before granting access to any system function', 'auth.routes.ts POST /api/auth/login → auth.controller.ts → auth.service.ts; auth.middleware.ts JWT verification on all protected routes', 'OQ-001'],
@@ -52,10 +27,10 @@ function authFrs(): FRS[] {
     ['FRS-006', 'URS-006', 'System shall enforce 6 predefined roles with 42 granular permissions checked on every protected endpoint', 'authorization.middleware.ts authorize([roles]); permission.service.ts granular permission checks; acc_user_roles and acc_permissions tables', 'OQ-011 to OQ-016'],
     ['FRS-007', 'URS-007', 'Role-based access checks shall execute on every protected API endpoint before handler execution', 'authorization.middleware.ts authorize() applied to all route files; middleware order: auth → authorization → validation → handler', 'OQ-017'],
     ['FRS-008', 'URS-008', 'JWT tokens shall be issued with configurable expiration and signed with a strong secret', 'auth.service.ts generateToken() with configurable JWT_EXPIRATION env var; minimum 32-character JWT_SECRET', 'OQ-005'],
-    ['FRS-009', 'URS-009', 'Rate limiting shall be enforced on authentication endpoints to prevent brute-force attacks', 'rateLimiter.middleware.ts applied to POST /api/auth/login and POST /api/auth/register; configurable window and max attempts', 'OQ-009'],
+    ['FRS-009', 'URS-009', 'Rate limiting shall be enforced on authentication endpoints to prevent brute-force attacks', 'rateLimiter.middleware.ts applied to POST /api/auth/login and to the public registration routes POST /api/organizations/register and POST /api/organizations/codes/register; configurable window and max attempts', 'OQ-009'],
     ['FRS-010', 'URS-010', 'Account shall be locked after a configurable number of consecutive failed login attempts', 'auth.service.ts tracks failed_login_count in acc_users; locks account at threshold; requires admin unlock', 'OQ-009'],
     ['FRS-011', 'URS-011', 'User provisioning shall support creation with role assignment, study assignment, and site assignment', 'POST /api/users → user.controller.ts → user.service.ts; admin role required; acc_user_roles and acc_study_users tables', 'OQ-018'],
-    ['FRS-012', 'URS-012', 'User deactivation shall set is_active=false without deleting any records or audit trail entries', 'PUT /api/users/:id/deactivate → user.service.ts; login check rejects inactive users; all historical data preserved', 'OQ-019'],
+    ['FRS-012', 'URS-012', 'User deactivation shall disable the account without deleting any records or audit trail entries', 'PUT /api/users/:id with enabled false → user.service.ts; login refuses a disabled account; all historical data preserved', 'OQ-019'],
     ['FRS-013', 'URS-013', 'Password expiration shall be enforced after a configurable period requiring password change', 'auth.service.ts checks password_changed_at against expiration policy; forces password change flow on expired passwords', 'OQ-020'],
     ['FRS-014', 'URS-014', 'Password history shall prevent reuse of the last N passwords', 'auth.service.ts stores hashed passwords in acc_password_history; rejects matches against configurable history depth', 'OQ-020'],
     ['FRS-015', 'URS-011', 'Simultaneous independent sessions (devices) shall be supported: each login registers its own session (JWT sid), which is tracked and verified independently; a new login does not end other sessions; logout, refresh and idle timeout act on the exact session; all of an account\'s sessions are revoked only by a password change, an administrator role change, disable, lock or deletion, removal from a study, or the emergency revoke-sessions endpoint; every session of a locked or inactive account is refused while that state lasts', 'auth.controller.ts registers a new session per login and logs out or refreshes only the presented sid; token-blocklist.service.ts keeps one row per sid (clearSession, refreshSession, revokeAllUserSessions); auth.middleware.ts checks revocation, idle timeout and account state per session; user.controller.ts and auth.service.ts call the account-wide revocation', 'OQ-094, OQ-010, OQ-062, OQ-087, OQ-021, OQ-022'],
@@ -86,7 +61,7 @@ function auditFrs(): FRS[] {
 
 function esigFrs(): FRS[] {
   return [
-    ['FRS-033', 'URS-029', 'Electronic signature creation shall require fresh re-authentication (username + password) at time of signing', 'POST /api/signatures → esignature.service.ts; verifyPassword() called before signature creation; part11.middleware.ts enforces', 'OQ-033'],
+    ['FRS-033', 'URS-029', 'Electronic signature creation shall require fresh re-authentication (username + password) at time of signing', 'POST /api/esignature/sign → esignature.service.ts; verifyPasswordForSignature() runs before the signature is created; part11.middleware.ts enforces', 'OQ-033'],
     ['FRS-034', 'URS-030', 'Each signature shall include the printed full name of the signer extracted from the user profile', 'acc_esignatures.signer_name populated from acc_users.full_name; displayed in UI and PDF exports', 'OQ-034'],
     ['FRS-035', 'URS-031', 'Each signature shall include the date and time of signing in UTC', 'acc_esignatures.signed_at TIMESTAMPTZ DEFAULT NOW(); stored and displayed in ISO 8601 UTC format', 'OQ-034'],
     ['FRS-036', 'URS-032', 'Each signature shall include the meaning/purpose selected from a configurable list', 'acc_esignatures.meaning column; configurable meanings per study via acc_signature_meanings table', 'OQ-035'],
@@ -105,12 +80,12 @@ function esigFrs(): FRS[] {
 
 function dataFrs(): FRS[] {
   return [
-    ['FRS-047', 'URS-041', 'eCRF rendering shall support all field types with field-level data entry and real-time validation', 'GET/POST /api/forms/data/* → form.controller.ts → form.service.ts; validation-rules.service.ts fires on save', 'OQ-043'],
+    ['FRS-047', 'URS-041', 'eCRF rendering shall support all field types with field-level data entry and real-time validation', 'GET /api/forms/data/:eventCrfId and POST /api/forms/save → form.controller.ts → form.service.ts; validation-rules.service.ts fires on save', 'OQ-043'],
     ['FRS-048', 'URS-042', 'Configurable validation rules engine shall support range, pattern, cross-field, required, and custom rule types', 'POST /api/validation-rules → validation-rules.service.ts; rule configuration stored in acc_validation_rules table', 'OQ-043'],
-    ['FRS-049', 'URS-043', 'Data corrections shall preserve old values in the audit trail with mandatory reason for change', 'PUT /api/forms/data/:id → audit.middleware.ts captures old value before overwrite; reason field required in request', 'OQ-044'],
-    ['FRS-050', 'URS-044', 'Multi-format data export shall support PDF, CSV, XML, and CDISC ODM formats', 'GET /api/export/* → export.service.ts; format param selects renderer; pdf.service.ts for PDF generation', 'OQ-045'],
+    ['FRS-049', 'URS-043', 'Data corrections shall preserve old values in the audit trail with mandatory reason for change', 'POST /api/forms/save → form.service.ts writes the old and the new value to audit_log_event in the transaction of the save; reasonForChange required for a correction', 'OQ-044'],
+    ['FRS-050', 'URS-044', 'Multi-format data export shall support PDF, CSV, XML, and CDISC ODM formats', 'POST /api/export/execute → export.service.ts in the format the request names; GET /api/print/forms/:eventCrfId/pdf → pdf.service.ts', 'OQ-045'],
     ['FRS-051', 'URS-045', 'Record retention shall maintain data integrity for the full regulatory retention period without degradation', 'PostgreSQL with WAL archiving; AES-256 encrypted backups; no auto-purge on regulated tables; ≥15 year retention', 'PQ-007'],
-    ['FRS-052', 'URS-046', 'Automated backup shall use AES-256-GCM encryption with configurable schedule and retention policy', 'backup.service.ts → encryption.service.ts (AES-256-GCM); backup-scheduler.service.ts; retention-manager.service.ts', 'IQ-027'],
+    ['FRS-052', 'URS-046', 'Automated backup shall use AES-256-GCM encryption with configurable schedule and retention policy', 'backup.service.ts → encryption.service.ts (AES-256-GCM); backup-scheduler.service.ts; cleanupOldBackups() deletes a backup after the days set for its type, and none while a study is under an active legal hold', 'IQ-027'],
     ['FRS-053', 'URS-047', 'Full restore from backup shall include integrity verification with checksum comparison', 'backup.service.ts restore(); compares checksums post-restore; reports discrepancies; atomic operation', 'OQ-046'],
     ['FRS-054', 'URS-048', 'Skip/branching logic engine shall control field visibility based on data entry conditions', 'Form skip logic evaluated client-side (form.service.ts) and server-side (validation-rules.service.ts)', 'OQ-047'],
     ['FRS-055', 'URS-049', 'Calculated field derivation shall automatically compute values from source fields with audit trail', 'Calculation engine in form.service.ts evaluates formulas; derived results stored with calculation audit entry', 'OQ-048'],
@@ -129,17 +104,17 @@ function workflowFrs(): FRS[] {
     ['FRS-063', 'URS-056', 'Study setup API shall support protocol configuration, visit schedule, CRF assignment, and site activation', 'POST /api/studies → study.controller.ts → study.service.ts; visit/CRF config via sub-endpoints', 'OQ-051'],
     ['FRS-064', 'URS-057', 'Subject enrollment shall generate unique subject IDs with site-scoped duplicate prevention', 'POST /api/subjects → subject.controller.ts → subject.service.ts; unique constraint on study+label', 'OQ-052'],
     ['FRS-065', 'URS-058', 'Visit management shall support scheduled and unscheduled visits with status tracking', 'GET/POST /api/events → event.controller.ts → event.service.ts; visit schedule from study config', 'OQ-053'],
-    ['FRS-066', 'URS-059', 'Query lifecycle shall support creation, assignment, response, resolution, escalation, and bulk operations', 'POST/PUT /api/queries → query.controller.ts → query.service.ts (CRUD, mutations, stats, bulk, recipients)', 'OQ-054'],
-    ['FRS-067', 'URS-060', 'Casebook freeze (soft lock) shall prevent data edits while allowing query workflow to continue', 'POST /api/data-locks/freeze → data-locks.service.ts; sets freeze status; rejects data edits; permits queries', 'OQ-055'],
-    ['FRS-068', 'URS-061', 'Casebook lock (hard lock) shall prevent all modifications and require e-signature for unlock', 'POST /api/data-locks/lock → data-locks.service.ts; requires e-signature; rejects all modifications', 'OQ-056'],
-    ['FRS-069', 'URS-062', 'Source Data Verification workflow shall support field-level and form-level verification by monitors', 'POST /api/sdv → sdv.service.ts; field/form-level verification status tracked per monitor', 'OQ-057'],
+    ['FRS-066', 'URS-059', 'Query lifecycle shall support creation, assignment, response, resolution, escalation, and bulk operations', 'POST/PUT /api/queries/* → query.controller.ts → query.service.ts (CRUD, mutations, stats, bulk, recipients)', 'OQ-054'],
+    ['FRS-067', 'URS-060', 'Casebook freeze (soft lock) shall prevent data edits while allowing query workflow to continue', 'POST /api/data-locks/freeze/:eventCrfId → data-locks.service.ts; sets freeze status; rejects data edits; permits queries', 'OQ-055'],
+    ['FRS-068', 'URS-061', 'Casebook lock (hard lock) shall prevent all modifications and require e-signature for unlock', 'POST /api/data-locks → data-locks.service.ts; requires e-signature; rejects all modifications', 'OQ-056'],
+    ['FRS-069', 'URS-062', 'Source Data Verification workflow shall support field-level and form-level verification by monitors', 'PUT /api/sdv/:id/verify → sdv.service.ts; field/form-level verification status tracked per monitor', 'OQ-057'],
     ['FRS-070', 'URS-063', 'Randomization engine shall produce blinded assignments from sealed allocation lists with audit trail', 'POST /api/randomization → randomization-engine.service.ts; allocation list sealed; assignment audit-logged', 'OQ-058'],
     ['FRS-071', 'URS-064', 'Review/approval workflows shall support configurable review chains with e-signature requirements', 'workflow.service.ts; configurable review chains per form/study; approval requires e-signature', 'OQ-059'],
-    ['FRS-072', 'URS-065', 'Study-level database lock shall prevent all study data modifications with e-signature requirement', 'POST /api/data-locks/study-lock → data-locks.service.ts; requires e-signature; global study lock', 'OQ-060'],
+    ['FRS-072', 'URS-065', 'Study-level database lock shall prevent all study data modifications with e-signature requirement', 'POST /api/data-locks/study/:studyId, or with ENABLE_DUAL_SIGN_LOCK its /initiate and /confirm by two signers → data-locks.service.ts; requires e-signature; global study lock', 'OQ-060'],
     ['FRS-073', 'URS-066', 'Overdue tracking shall flag overdue visits and forms on dashboards with configurable notifications', 'dashboard.service.ts computes overdue items; notification.service.ts sends alerts to assigned users', 'OQ-061'],
-    ['FRS-074', 'URS-067', 'Task management shall support creation, assignment, status tracking, and filtering', 'POST/GET /api/tasks → tasks.service.ts; assignment, status tracking, filtering by type/assignee/status', 'OQ-062'],
+    ['FRS-074', 'URS-067', 'Task management shall support creation, assignment, status tracking, and filtering', 'POST /api/study-tasks → study-task.service.ts (creation, assignment); GET /api/tasks → tasks.service.ts (status tracking, filtering by type/assignee/status)', 'OQ-062'],
     ['FRS-075', 'URS-068', 'Medical coding shall support dictionary lookup for adverse events and concomitant medications', 'Coding endpoints in form.service.ts; dictionary lookup stores coded value alongside verbatim text', 'OQ-063'],
-    ['FRS-076', 'URS-068', 'Import/export functionality shall support bulk data operations with validation and audit trail', 'Import routes → import.service.ts; validates each record; creates audit entries; supports rollback on failure', 'OQ-064'],
+    ['FRS-076', 'URS-068', 'Import/export functionality shall support bulk data operations with validation and audit trail', 'Import routes → import-direct.service.ts; validates each record; creates audit entries; supports rollback on failure', 'OQ-064'],
   ];
 }
 
@@ -154,7 +129,7 @@ function hipaaFrs(): FRS[] {
     ['FRS-083', 'URS-075', 'Authentication shall be required for all ePHI endpoints with no anonymous access permitted', 'auth.middleware.ts applied to all routes; JWT required; unauthenticated requests receive 401', 'OQ-001'],
     ['FRS-084', 'URS-076', 'Minimum necessary access controls shall restrict ePHI access to the least privilege required', 'RBAC roles restrict access to minimum needed; study-scoped and site-scoped data filtering', 'OQ-011'],
     ['FRS-085', 'URS-077', 'Breach detection mechanisms shall monitor for anomalous access patterns with notification workflow', 'Anomaly detection in audit logs; notification.service.ts for breach alerts; documented SOP procedures', 'PQ-020'],
-    ['FRS-086', 'URS-078', 'Contingency planning shall include automated backups, disaster recovery procedures, and emergency mode', 'backup-scheduler.service.ts, retention-manager.service.ts; DR procedures documented; emergency mode SOP', 'PQ-021'],
+    ['FRS-086', 'URS-078', 'Contingency planning shall include automated backups, disaster recovery procedures, and emergency mode', 'backup-scheduler.service.ts, backup.service.ts; DR procedures documented; emergency mode SOP', 'PQ-021'],
   ];
 }
 
@@ -170,13 +145,7 @@ function ta3Frs(requirements: readonly Ta3Requirement[] = TA3_REQUIREMENTS): FRS
   });
 }
 
-export function generate(outputDir: string, workspaceRoot: string): void {
-  const discoveredRoutes = loadRoutes(workspaceRoot);
-  const routeNote =
-    discoveredRoutes.length > 0
-      ? `(${discoveredRoutes.length} routes discovered from codebase analysis)`
-      : '(Route collector unavailable — using known implementation paths from architecture documentation)';
-
+export function generate(outputDir: string, _workspaceRoot: string): void {
   let content = '';
 
   content += documentHeader({
@@ -217,7 +186,6 @@ export function generate(outputDir: string, workspaceRoot: string): void {
   content += '2. **Describes the system function** — what the system does to fulfill the requirement\n';
   content += '3. **References the implementation** — specific source files, routes, services, middleware, and database objects\n';
   content += '4. **Identifies the verification method** — the OQ/IQ/PQ test case(s) that verify correct implementation\n\n';
-  content += `${routeNote}\n\n`;
   content += 'The FRS entries are organized by functional domain to align with the URS structure and regulatory sections.\n\n';
   content += 'The TA3 Platform Operations entries (FRS-087 to FRS-107) name libreclinicaapi components unless they name this ' +
     'framework. A component of an item that has not landed is named with its item (M-2, W-1), and each verification method ' +

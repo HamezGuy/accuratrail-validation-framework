@@ -138,11 +138,11 @@ function buildPart11SubpartB(): RegulatorySection[] {
         'The ability to generate accurate and complete copies of records in both human readable ' +
         'and electronic form suitable for inspection, review, and copying by the agency.',
       controls: [
-        { control: 'PDF export service', file: 'pdf/pdf-export.service.ts', description: 'Generates human-readable PDF copies of eCRFs with all data, signatures, and audit history' },
+        { control: 'PDF export service', file: 'pdf/pdf.service.ts', description: 'Generates human-readable PDF copies of eCRFs with all data, signatures, and audit history' },
         { control: 'CSV/Excel bulk export', file: 'export/export.service.ts', description: 'Bulk tabular data export in CSV and Excel formats with complete metadata columns' },
         { control: 'CDISC ODM XML export', file: 'export/export.service.ts', description: 'Regulatory-standard clinical data interchange format for FDA submissions' },
         { control: 'Audit trail export', file: 'audit.service.ts', description: 'Complete audit trail export filterable by study, subject, form, or date range' },
-        { control: 'Print-ready rendering', file: 'print.service.ts', description: 'Browser-based print rendering with watermarks, page breaks, and header/footer stamps' },
+        { control: 'Print-ready rendering', file: 'pdf/pdf-renderer.ts', description: 'Server-side rendering of the PDF with page numbers in the footer; pdf.service.ts sets watermarks and page breaks' },
       ],
       status: 'Compliant — Multiple export formats available with complete data, metadata, and audit history',
     },
@@ -154,14 +154,14 @@ function buildPart11SubpartB(): RegulatorySection[] {
         'Protection of records to enable their accurate and ready retrieval throughout ' +
         'the records retention period.',
       controls: [
-        { control: 'Encrypted backup system', file: 'backup/backup.service.ts', description: 'AES-256 encrypted automated backups with configurable retention schedules' },
-        { control: 'Backup scheduler', file: 'backup/backup-scheduler.service.ts', description: 'Automated daily, weekly, and monthly backup scheduling with integrity verification' },
+        { control: 'Encrypted backup system', file: 'backup/backup.service.ts', description: 'AES-256 encrypted automated backups' },
+        { control: 'Backup scheduler', file: 'backup/backup-scheduler.service.ts', description: 'Weekly full, daily incremental and hourly transaction log backups while BACKUP_SCHEDULER_ENABLED is true' },
         { control: 'Cloud storage replication', file: 'backup/cloud-storage.service.ts', description: 'Offsite backup replication to geographically separate AWS region' },
-        { control: 'Retention manager', file: 'backup/retention-manager.service.ts', description: 'Enforces configurable retention policies (minimum 15 years for clinical data)' },
-        { control: 'Data lock mechanism', file: 'data-locks.service.ts', description: 'Prevents modification or deletion of locked/frozen study records' },
+        { control: 'Backup retention', file: 'backup/backup.service.ts', description: 'Deletes a backup after the days set for its type, and none while a study is under an active legal hold; how long clinical records are kept is a records procedure' },
+        { control: 'Data lock mechanism', file: 'data-locks.service.ts', description: 'Refuses edits to a frozen or locked form' },
         { control: 'PostgreSQL WAL archiving', file: 'Infrastructure (PostgreSQL)', description: 'Write-Ahead Logging provides point-in-time recovery capability' },
       ],
-      status: 'Compliant — AES-256 encrypted backups with automated scheduling, retention enforcement, and verified restore',
+      status: 'Compliant — AES-256 encrypted backups with automated scheduling, legal hold on backup deletion, and a supervised restore',
     },
     {
       id: '§11.10(d)',
@@ -265,7 +265,7 @@ function buildPart11SubpartB_Continued(): RegulatorySection[] {
         { control: 'Training progress tracking', file: 'training.service.ts', description: 'Per-user training completion status with date tracking and manager visibility dashboard' },
         { control: 'Training certificates', file: 'training.service.ts', description: 'PDF certificate generation upon successful module completion for personnel files' },
         { control: 'Training matrix generator', file: '15-training-matrix.ts', description: 'Automated role-based training requirements matrix specifying required modules per role' },
-        { control: 'Pre-access training gate', file: 'feature-flag.guard.ts', description: 'System features can be gated on training completion status via feature flag configuration' },
+        { control: 'Training duty readiness', file: 'training-duty-readiness.ts', description: 'Clinical changes under a site training policy ask the training service whether the person holds the training the duty needs, and are refused without that answer' },
       ],
       status: 'Compliant — Training management system with role-based requirements, progress tracking, and certificate generation',
     },
@@ -311,7 +311,7 @@ function buildPart11SubpartB_Continued(): RegulatorySection[] {
       controls: [
         { control: 'Git version control', file: 'GitHub repository', description: 'Every documentation change tracked with author, timestamp, and descriptive commit message' },
         { control: 'Document versioning', file: 'validation-framework/config/', description: 'Every generated document stamped with version number and generation date' },
-        { control: 'Database migration versioning', file: 'migrations/', description: 'Date-prefixed SQL migration files creating time-sequenced record of all schema changes' },
+        { control: 'Database migration versioning', file: 'migrations.ts', description: 'Ordered, named start-up migrations; acc_migration_history records each name with its application version, time and outcome' },
         { control: 'Pull request review process', file: 'GitHub Pull Requests', description: 'All changes require peer review before merging; review comments and approvals preserved' },
       ],
       status: 'Compliant — Git provides time-sequenced audit trail of all documentation and system changes',
@@ -326,7 +326,7 @@ function buildPart11SubpartB_Continued(): RegulatorySection[] {
         'ensure, as necessary under the circumstances, record authenticity, integrity, and confidentiality.',
       controls: [
         { control: 'TLS 1.2+ enforcement', file: TLS_TERMINATION, description: 'All data in transit encrypted via TLS 1.2 or higher; HTTPS enforced in all environments' },
-        { control: 'AES-256 encryption at rest', file: 'backup/encryption.service.ts', description: 'All backup data and sensitive fields encrypted at rest with AES-256-GCM; key rotation supported' },
+        { control: 'AES-256 encryption at rest', file: 'backup/encryption.service.ts', description: 'Backup files encrypted with AES-256-GCM; utils/encryption.util.ts encrypts form values on save unless ENABLE_FIELD_ENCRYPTION is false' },
         { control: 'JWT cryptographic signing', file: 'auth.middleware.ts', description: 'Tokens signed with HMAC-SHA256; prevents token forgery and ensures authenticity' },
         { control: 'SHA-256 record hashing', file: 'esignature.service.ts', description: 'Cryptographic hash binding e-signatures to exact record state at signing time' },
         { control: 'CORS restriction policy', file: 'app.ts', description: 'Cross-Origin Resource Sharing restricted to authorized frontend domains only' },
@@ -346,7 +346,7 @@ function buildPart11SubpartB_Continued(): RegulatorySection[] {
       controls: [
         { control: 'Signature display component', file: 'patient-form-modal/', description: 'Renders signer printed name, UTC timestamp, and meaning on all signed electronic records' },
         { control: 'E-signature data model', file: 'esignature.service.ts', description: 'Stores signer_name, signed_at (UTC), meaning, and record_hash per signature in acc_esignatures' },
-        { control: 'Signature in PDF exports', file: 'pdf/pdf-export.service.ts', description: 'PDF exports display full signature manifestation block with name, date, time, and meaning' },
+        { control: 'Signature in PDF exports', file: 'pdf/pdf.service.ts', description: 'PDF exports display full signature manifestation block with name, date, time, and meaning' },
         { control: 'Audit trail signature records', file: 'audit.service.ts', description: 'Audit trail records SIGN action with all three manifestation fields preserved immutably' },
       ],
       status: 'Compliant — All signed records display printed name, UTC date/time, and meaning; preserved in exports',
@@ -475,12 +475,12 @@ function buildPart11SubpartC(): RegulatorySection[] {
         'Ensuring that identification codes and passwords are periodically checked, recalled, ' +
         'or revised (e.g., to cover such events as password aging).',
       controls: [
-        { control: 'Password expiration policy', file: 'auth.service.ts', description: 'Configurable password expiration period (default 90 days); forced reset on expiry' },
-        { control: 'Password history enforcement', file: 'auth.service.ts', description: 'Prevents reuse of last N passwords (configurable); enforces genuine password rotation' },
+        { control: 'Password expiration policy', file: 'auth.service.ts', description: 'isPasswordAgeExpired() check on login; off unless PASSWORD_EXPIRY_DAYS is set' },
+        { control: 'Password history enforcement', file: 'auth.service.ts', description: 'Refuses the last 5 passwords' },
         { control: 'Password complexity rules', file: 'auth.service.ts', description: 'Minimum length, uppercase, lowercase, numeric, and special character requirements enforced' },
         { control: 'Administrative forced reset', file: 'user.service.ts', description: 'Administrators can trigger immediate password reset for any user account on demand' },
       ],
-      status: 'Compliant — Password aging with configurable expiration, history enforcement, and complexity requirements',
+      status: 'Compliant — Password history and complexity requirements, and a password expiration that PASSWORD_EXPIRY_DAYS switches on',
     },
     {
       id: '§11.300(c)',
@@ -598,12 +598,12 @@ function buildHIPAASections(): RegulatorySection[] {
         'or other occurrence (for example, fire, vandalism, system failure, and natural disaster) ' +
         'that damages systems that contain electronic protected health information.',
       controls: [
-        { control: 'Automated backup service', file: 'backup/backup.service.ts', description: 'Scheduled encrypted backups with verified integrity checks before and after storage' },
+        { control: 'Automated backup service', file: 'backup/backup.service.ts', description: 'Scheduled encrypted backups; a SHA-256 is recorded for each and compared before restore instructions are given' },
         { control: 'Disaster recovery procedures', file: 'backup/backup.service.ts', description: 'Restore procedures require a witnessed drill with actual RTO and RPO against the agreed objectives.' },
         { control: 'Cloud storage redundancy', file: 'backup/cloud-storage.service.ts', description: 'Geographically distributed backup storage ensuring data survival in regional disasters' },
-        { control: 'Retention policy enforcement', file: 'backup/retention-manager.service.ts', description: 'Automated retention with minimum 15-year retention for clinical ePHI data' },
+        { control: 'Legal hold on backups', file: 'backup/backup.service.ts', description: 'Keeps every expired backup while a study is under an active legal hold' },
         { control: 'Recovery testing schedule', file: 'validation-framework/', description: 'Quarterly disaster recovery testing with documented results and remediation actions' },
-        { control: 'Data backup plan', file: 'backup/backup-scheduler.service.ts', description: 'Daily incremental and weekly full backup schedule with configurable RPO targets' },
+        { control: 'Data backup plan', file: 'backup/backup-scheduler.service.ts', description: 'Weekly full, daily incremental and hourly transaction log backups while BACKUP_SCHEDULER_ENABLED is true' },
         { control: 'Emergency mode operation', file: 'COMPLIANCE_DOCUMENTATION/', description: 'Procedures for operating with degraded capability while systems are being restored' },
       ],
       status: 'Compliant — Backup, restore, and disaster recovery procedures established and periodically tested',
@@ -638,7 +638,7 @@ function buildHIPAASections(): RegulatorySection[] {
       controls: [
         { control: 'RBAC permission system', file: 'permission.service.ts', description: '42 granular permissions across 6 roles controlling access to all ePHI-containing resources' },
         { control: 'JWT authentication layer', file: 'auth.middleware.ts', description: 'Every API request authenticated via cryptographically signed JWT token before processing' },
-        { control: 'Feature flag guards', file: 'feature-flag.guard.ts', description: 'Feature-level access control via configurable flags restricting functionality by role/status' },
+        { control: 'Per-user feature access', file: 'feature-access.service.ts', description: 'Which modules a user sees, by role default and per-user override; it authorizes no action, the permission checks do' },
         { control: 'Study-site scoping', file: 'permission.service.ts', description: 'Users can only access ePHI for studies and sites explicitly assigned to them' },
         { control: 'API endpoint authorization', file: 'authorization.middleware.ts', description: 'Every endpoint specifies required permissions; unauthorized access returns 403 and is logged' },
         { control: 'Emergency access procedure', file: 'auth.service.ts', description: 'Break-glass procedure for emergency ePHI access with mandatory post-access audit review' },
@@ -684,11 +684,11 @@ function buildHIPAASections(): RegulatorySection[] {
       regulatoryText:
         'Implement a mechanism to encrypt and decrypt electronic protected health information.',
       controls: [
-        { control: 'AES-256-GCM encryption at rest', file: 'backup/encryption.service.ts', description: 'All backup data encrypted with AES-256-GCM authenticated encryption; key rotation supported' },
+        { control: 'AES-256-GCM encryption at rest', file: 'backup/encryption.service.ts', description: 'Backup files encrypted with AES-256-GCM authenticated encryption, each under its own key' },
         { control: 'TLS 1.2+ in transit', file: TLS_TERMINATION, description: 'All network communication encrypted with TLS 1.2 or higher; weak ciphers disabled' },
-        { control: 'Bcrypt password hashing', file: 'auth.service.ts', description: 'Passwords hashed with bcrypt (cost factor 12); never stored or transmitted in plaintext' },
+        { control: 'Bcrypt password hashing', file: 'auth.service.ts', description: 'Passwords hashed with bcrypt (cost factor 10); never stored or transmitted in plaintext' },
         { control: 'Database connection encryption', file: 'database.ts', description: 'PostgreSQL connections use SSL/TLS encryption; unencrypted connections rejected' },
-        { control: 'Key management', file: 'backup/encryption.service.ts', description: 'Encryption keys stored separately from encrypted data; key rotation without data re-encryption' },
+        { control: 'Key management', file: 'backup/encryption.service.ts', description: 'The master key comes from the deployment settings, apart from the encrypted data; the API has no key rotation, so an earlier backup needs the key it was made with' },
         { control: 'Encryption algorithm validation', file: 'backup/encryption.service.ts', description: 'Only NIST-approved algorithms used; validated against FIPS 140-2 requirements' },
       ],
       status: 'Compliant — AES-256 at rest, TLS in transit, bcrypt hashing, and key management implemented',
@@ -705,7 +705,7 @@ function buildHIPAASections(): RegulatorySection[] {
         { control: 'Immutable audit log', file: 'audit.service.ts', description: 'INSERT-only acc_audit_log table; no UPDATE or DELETE operations; hash chain integrity' },
         { control: 'Audit trail search and export', file: 'audit.service.ts', description: 'Comprehensive search, filter, and export capabilities for audit examination' },
         { control: 'Hash chain integrity verification', file: 'part11.middleware.ts', description: 'SHA-256 hash chain linking sequential audit entries; any tampering detectable on verification' },
-        { control: 'Audit data retention', file: 'backup/retention-manager.service.ts', description: 'Audit records retained for minimum 6 years (HIPAA) or 15 years (clinical trial) whichever longer' },
+        { control: 'Audit data retention', file: 'migrations.ts', description: 'Triggers on the audit tables refuse deletion; the period (6 years for HIPAA, 15 years for a clinical trial, whichever is longer) is a records procedure' },
         { control: 'Real-time activity monitoring', file: 'audit.service.ts', description: 'Dashboard view of recent system activity for administrative examination of access patterns' },
       ],
       status: 'Compliant — Comprehensive immutable audit trail with hash chain integrity and examination tools',
@@ -718,13 +718,13 @@ function buildHIPAASections(): RegulatorySection[] {
         'Implement policies and procedures to protect electronic protected health information ' +
         'from improper alteration or destruction.',
       controls: [
-        { control: 'Data lock mechanism', file: 'data-locks.service.ts', description: 'Locked/frozen records cannot be altered; requires explicit unlock with audit trail reason' },
+        { control: 'Data lock mechanism', file: 'data-locks.service.ts', description: 'Refuses edits to a frozen or locked form; an unlock needs a reason, which the audit trail keeps' },
         { control: 'Audit trail immutability', file: 'audit.service.ts', description: 'Audit records INSERT-only; database triggers prevent any modification or deletion' },
         { control: 'Hash chain verification', file: 'part11.middleware.ts', description: 'Sequential hash chain detects any insertion, deletion, or alteration of audit records' },
         { control: 'Transaction isolation', file: 'database.ts', description: 'ACID transactions with appropriate isolation levels prevent concurrent data corruption' },
         { control: 'Database constraints', file: 'migrations.ts', description: 'CHECK, NOT NULL, and FOREIGN KEY constraints prevent invalid data states at database level' },
-        { control: 'Backup integrity verification', file: 'backup/backup.service.ts', description: 'SHA-256 checksums computed pre-encryption and verified post-decryption on restore' },
-        { control: 'Soft delete pattern', file: 'database patterns', description: 'Records marked as deleted rather than physically removed; preserves data for audit purposes' },
+        { control: 'Backup integrity verification', file: 'backup/backup.service.ts', description: 'A SHA-256 is recorded for each backup and compared before restore instructions are given' },
+        { control: 'Soft delete pattern', file: 'database patterns', description: 'Subjects, studies and forms are marked as removed, not deleted; removing a randomization deletes its group rows and keeps each whole row in the audit trail' },
       ],
       status: 'Compliant — Multi-layered integrity protection via locks, immutable audit, hash chains, and constraints',
     },
@@ -979,7 +979,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     ['REST API', 'Express/Node.js', 'Business logic, access control, audit logging, e-signatures', 'libreclinicaapi/src/'],
     ['Database', `${SYSTEM_INFO.architecture.database.name} ${SYSTEM_INFO.architecture.database.version}`, 'Persistent storage of records, audit trails, credentials', 'acc_* extension tables'],
     ['Shared Types', 'TypeScript', 'Data contract enforcement between frontend and backend', 'accuratrial-shared-types/src/'],
-    ['Backup System', 'AES-256 + Cloud', 'Record protection, disaster recovery, retention enforcement', 'backup/*.service.ts'],
+    ['Backup System', 'AES-256 + Cloud', 'Record protection, disaster recovery, legal hold on backup deletion', 'backup/*.service.ts'],
     ['Interop Layer', 'InversifyJS + FHIR', 'External EHR integration with security controls', 'accuratrial-interop-middleware/src/'],
     ['AI Pipeline', SYSTEM_INFO.architecture.aiPipeline.name, 'Protocol parsing (not ePHI-processing; isolated)', 'IntellegenceLayer/EDCProtocolToECRF (outside this release)'],
   ]);
@@ -1036,7 +1036,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     ['Patient safety impact', 'High — system manages clinical trial data affecting treatment decisions', 'Maximum controls applied'],
     ['Data integrity sensitivity', 'High — clinical data directly supports drug safety/efficacy claims', 'Defense-in-depth with redundant controls'],
     ['Regulatory decision impact', 'High — data submitted to FDA supports new drug applications', 'Full Part 11 compliance without exceptions'],
-    ['Record retention period', '15+ years — clinical trial records retained for product lifecycle', 'Long-term backup with verified integrity'],
+    ['Record retention period', '15+ years — clinical trial records retained for product lifecycle', 'Records procedure; no scheduled job deletes clinical records'],
   ]);
   c += '\n';
   c += hr();
@@ -1220,7 +1220,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     ['E-signature repudiation', 'Critical', 'High (cryptographic linking)', 'Low', 'Pending risk-owner approval'],
     ['Data loss/unavailability', 'High', 'High (encrypted backups + DR)', 'Low', 'Pending risk-owner approval'],
     ['Audit trail tampering', 'Critical', 'High (INSERT-only + hash chain)', 'Very Low', 'Pending risk-owner approval'],
-    ['Credential compromise', 'High', 'High (lockout + rotation + alerts)', 'Medium', 'Pending risk-owner approval'],
+    ['Credential compromise', 'High', 'High (lockout + session revocation + alerts)', 'Medium', 'Pending risk-owner approval'],
     ['Training gap', 'Medium', 'Medium (system + manual tracking)', 'Low', 'Pending risk-owner approval'],
     ['Vendor security failure', 'Medium', 'Medium (BAA + assessment)', 'Low', 'Pending risk-owner approval'],
   ]);
@@ -1287,13 +1287,13 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   c += '\n';
   c += markdownTable(['Control', 'Frequency', 'Mechanism', 'Alert Threshold'], [
     ['Audit trail integrity verification', 'Every 24 hours', 'SHA-256 hash chain validation of entire audit log', 'Any hash mismatch triggers Critical alert'],
-    ['Backup integrity verification', 'After each backup', 'Checksum verification of encrypted backup files', 'Any checksum failure triggers Critical alert'],
-    ['Access control consistency check', 'Every 8 hours', 'Verify all active sessions have valid JWT and permissions', 'Expired or invalid sessions force logout'],
-    ['Password aging enforcement', 'On each login', 'Check password age against expiration policy', 'Expired passwords force reset before access'],
+    ['Backup checksum', 'With each backup', 'Record the SHA-256 of the stored backup file', 'A mismatch refuses the restore instructions'],
+    ['Session check', 'On each request', 'Check the token, the active session and the account state', 'An expired or revoked session is refused'],
+    ['Password expiration', 'On each login and request', 'Check password age against PASSWORD_EXPIRY_DAYS; off unless it is set', 'An expired password must be changed before access'],
     ['Rate limit monitoring', 'Continuous', 'Track failed login attempts and request patterns', '5+ failed logins triggers account lockout'],
     ['TLS certificate expiration', 'Daily', 'Monitor certificate validity period', '30-day warning; 7-day Critical alert'],
     ['Database connection encryption', 'On each connection', 'Verify SSL/TLS handshake with PostgreSQL', 'Unencrypted connections rejected immediately'],
-    ['Backup retention compliance', 'Weekly', 'Verify all backups within retention window are present', 'Missing backup triggers High alert'],
+    ['Backup clean-up', 'Daily', 'Delete a backup after the days set for its type, none while a study is under an active legal hold', 'A failed clean-up is logged'],
   ]);
   c += '\n';
   c += section(2, 'Periodic Review Schedule');
@@ -1354,7 +1354,6 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     ['validation-rules.service.ts', 'Backend Service', '§11.10(a)'],
     ['backup/backup.service.ts', 'Backend Service', '§11.10(c), §164.308(a)(7), §164.312(c)(1)'],
     ['backup/encryption.service.ts', 'Backend Service', '§11.30, §164.312(a)(2)(iv)'],
-    ['backup/retention-manager.service.ts', 'Backend Service', '§11.10(c), §164.308(a)(7), §164.312(b)'],
     ['backup/cloud-storage.service.ts', 'Backend Service', '§11.10(c), §164.308(a)(7)'],
     ['notification.service.ts', 'Backend Service', '§11.300(d), §164.308(a)(6), §164.404'],
     ['training.service.ts', 'Backend Service', '§11.10(i), §164.308(a)(5)'],
@@ -1366,7 +1365,7 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
     ['part11.middleware.ts', 'Backend Middleware', '§11.10(a), §11.10(e), §164.312(b), §164.312(c)(1)'],
     ['database.ts', 'Backend Config', '§11.10(c), §11.10(e), §164.312(a)(2)(iv), §164.312(c)(1)'],
     ['migrations.ts', 'Backend Config', '§11.10(a), §11.70, §11.300(a), §164.312(a)(2)(i)'],
-    ['pdf/pdf-export.service.ts', 'Backend Service', '§11.10(b), §11.50'],
+    ['pdf/pdf.service.ts', 'Backend Service', '§11.10(b), §11.50'],
     ['export/export.service.ts', 'Backend Service', '§11.10(b)'],
     ['form.service.ts', 'Backend Service', '§11.10(f)'],
     ['event.service.ts', 'Backend Service', '§11.10(f)'],
@@ -1511,9 +1510,9 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   c += section(2, 'Recover Controls');
   c += '\n';
   c += markdownTable(['Control', 'Implementation', 'Regulations Addressed'], [
-    ['Backup restoration', 'Automated encrypted backup with verified restore', '§11.10(c), §164.308(a)(7)'],
+    ['Backup restoration', 'Automated encrypted backup; supervised restore after a checksum comparison', '§11.10(c), §164.308(a)(7)'],
     ['Disaster recovery', 'Approved RTO and RPO with a witnessed restoration record and actual measured results', '§164.308(a)(7)'],
-    ['Data retention', 'Minimum 15-year retention with integrity verification', '§11.10(c), §11.10(e)'],
+    ['Data retention', 'No scheduled job deletes clinical records; the retention period is a records procedure', '§11.10(c), §11.10(e)'],
     ['Communication', 'Stakeholder notification procedures post-incident', '§164.308(a)(6), §164.404'],
   ]);
   c += '\n';

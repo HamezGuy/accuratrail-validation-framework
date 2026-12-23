@@ -164,7 +164,6 @@ export function generate(outputDir: string, _workspaceRoot: string): void {
   content += section(3, 'Data Flow');
   content += '```\n';
   content += 'Browser → Angular SPA → REST API (Express) → Controllers → Services → PostgreSQL\n';
-  content += '                                             → SOAP (LibreClinica legacy, optional)\n';
   content += '                                             → FHIR (interop-middleware, scaffolding)\n';
   content += '```\n\n';
   content += 'The request lifecycle: **Route → Middleware (auth, validation) → Controller → Service → Database**\n\n';

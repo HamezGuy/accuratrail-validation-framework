@@ -16,8 +16,7 @@ const { createTrustedContextV1 } = await fromCsl('packages/semantic-core/src/sem
 const { buildSafetyDiscoveryPolicyV1, discoverConcernsV1, recordDiscoveryV1, safetyReviewHandoffV1 } = await fromCsl(
   'packages/semantic-core/src/semantic-module/safety-linkage-v1.ts',
 );
-const { createEdcSafetyGrantProviderV1, createEdcSafetyEvidenceReaderV1, edcSafetySourceIdV1, SAFETY_EVIDENCE_PURPOSE } =
-  await fromCsl('adapters/edc/src/semantic-module/safety-case-revision.ts');
+const { edcSafetySourceIdV1, SAFETY_EVIDENCE_PURPOSE } = await fromCsl('adapters/edc/src/semantic-module/safety-case-revision.ts');
 const { composeSemanticModuleV1, parseModuleSourceBindingsV1 } = await fromCsl(
   'apps/semantic-api/src/semantic-module/composition.ts',
 );
@@ -92,11 +91,20 @@ const route = '/api/platform/return/studies/:studyId/safety-case-revisions/:ledg
 const server = app.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const local = 'http://127.0.0.1:' + server.address().port;
-async function loopback(url, init) {
+// The receiver's requests to the three enrolled origins reach the native routes; the issuer's grants are counted.
+const direct = globalThis.fetch;
+let grantCount = 0,
+  token = '';
+globalThis.fetch = async (url, init) => {
   const target = new URL(url);
   assert.ok(['https://issuer.example.test', 'https://native.example.test', 'https://feed.example.test'].includes(target.origin));
-  return fetch(local + target.pathname + target.search, init);
-}
+  const response = await direct(local + target.pathname + target.search, init);
+  if (target.origin === 'https://issuer.example.test' && response.ok) {
+    grantCount++;
+    token = (await response.clone().json()).grant;
+  }
+  return response;
+};
 try {
   const scope = fixture.scope,
     rev = scope.revision,
@@ -149,7 +157,7 @@ try {
     scope.platformStudyId,
   ]);
   await native.pg.exec("INSERT INTO acc_edc_return_capture_coverage(entity_table,stream_kind) VALUES('item_data','clinical')");
-  const contractResponse = await fetch(local + '/api/platform/return/studies/71/clinical/contract', {
+  const contractResponse = await direct(local + '/api/platform/return/studies/71/clinical/contract', {
     headers: { authorization: 'Bearer synthetic-feed', 'x-platform-study-id': scope.platformStudyId },
   });
   assert.equal(contractResponse.status, 200);
@@ -163,25 +171,8 @@ try {
     assert.ok(!JSON.stringify(event).includes('PRIVATE SYNTHETIC TEXT'));
     return event;
   }
-  let event = await latestEvent(),
-    denyGrant = false,
-    token = '',
-    grantCount = 0;
+  let event = await latestEvent();
   assert.deepEqual(event.entity.context.safetyCaseRevision, rev);
-  const grantProvider = createEdcSafetyGrantProviderV1(
-    'https://issuer.example.test/api/platform/return/safety-case-grants',
-    async () => (denyGrant ? metadata.rawKey : key.rawKey),
-    async (url, init) => {
-      assert.equal(new URL(url).origin, 'https://issuer.example.test');
-      const response = await loopback(url, init);
-      if (response.ok) {
-        grantCount++;
-        token = (await response.clone().json()).grant;
-      }
-      return response;
-    },
-  );
-  const reader = createEdcSafetyEvidenceReaderV1('https://native.example.test', grantProvider, loopback);
   const tenant = '3b6abdd2-e35d-4d8f-b171-1312de974e14',
     study = 'afaa8b79-0325-49f0-b011-09a1c242f229',
     nativeStudyId = String(scope.nativeStudyId),
@@ -203,15 +194,25 @@ try {
     requestId: null,
   });
   const pin = { digest: viewContract.digest, fromTransactionId: viewContract.fromTransactionId };
-  const connection = {
-    sourceInstanceId: scope.sourceInstanceId,
-    nativeStudyId,
-    edcTenantId: scope.tenantId,
-    platformStudyId: scope.platformStudyId,
-    returnFeedBaseUrl: 'https://feed.example.test',
-    credentialProvider: async () => 'synthetic-feed',
-    fetchImpl: loopback,
-  };
+  // The deployment enrols the authority; the study's source binding only selects it.
+  process.env.SYNTHETIC_PV_FEED = 'synthetic-feed';
+  process.env.SYNTHETIC_PV_GRANT = key.rawKey;
+  process.env.SEMANTIC_MODULE_EDC_SAFETY_AUTHORITIES_JSON = JSON.stringify([
+    {
+      id: 'trial',
+      tenantId: tenant,
+      studyId: study,
+      nativeSourceInstanceId: scope.sourceInstanceId,
+      edcTenantId: scope.tenantId,
+      platformStudyId: scope.platformStudyId,
+      nativeStudyId,
+      returnFeedBaseUrl: 'https://feed.example.test',
+      feedCredentialEnv: 'SYNTHETIC_PV_FEED',
+      exactOrigin: 'https://native.example.test',
+      grantEndpoint: 'https://issuer.example.test/api/platform/return/safety-case-grants',
+      grantCredentialEnv: 'SYNTHETIC_PV_GRANT',
+    },
+  ]);
   const { policyId, policyRevision, definitionHash, crfVersionId, itemGroupId } = rev;
   const sources = parseModuleSourceBindingsV1(
     JSON.stringify([
@@ -232,7 +233,7 @@ try {
     environment: 'test',
     sources,
     action: null,
-    readers: { edcSafetyAuthority: () => ({ connection, reader }), custodyEvents: async () => event },
+    readers: { custodyEvents: async () => event },
   });
   const selected = await composed.registry.selectEffective(context, {
     payloadKind: 'adverse-event-record',
@@ -274,16 +275,16 @@ try {
     recordDiscoveryV1({ concern, discoveredAt: now, existingConcerns: [found.concern], policy: approved }).outcome,
     'already-recorded',
   );
-  denyGrant = true;
+  process.env.SYNTHETIC_PV_GRANT = metadata.rawKey;
   assert.equal((await read()).status, 'denied');
-  denyGrant = false;
+  process.env.SYNTHETIC_PV_GRANT = key.rawKey;
   const jwt = token;
   await retain(902, 'source_save', 'c'.repeat(64), false, Object.fromEntries(Object.keys(fields).map((k) => [k, false])));
   event = await latestEvent();
   assert.equal(event.entity.context.safetyCaseRevision.nativeCaseRevision, 3);
   assert.equal(
     (
-      await fetch(local + route.replace(':studyId', '71').replace(':ledgerId', '902'), {
+      await direct(local + route.replace(':studyId', '71').replace(':ledgerId', '902'), {
         headers: { authorization: 'Bearer ' + jwt, 'x-platform-study-id': scope.platformStudyId },
       })
     ).status,

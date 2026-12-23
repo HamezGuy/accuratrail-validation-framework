@@ -331,11 +331,12 @@ function failedRunnerCases(results: unknown): string[] {
   return failed;
 }
 
-/** The collectors a generator reads (04 the routes, 13 the SOPs), loaded first so a broken one
- * fails the run. Loading collects nothing: each generator collects when it runs (IR-585). */
+/** The collectors a generator reads (13 the SOPs, 21 the routes and the start-up tables), loaded
+ * first so a broken one fails the run. Loading collects nothing: each generator collects when it runs (IR-585). */
 const COLLECTORS: CollectorEntry[] = [
   { name: 'routes', file: './collectors/route-collector' },
   { name: 'sops', file: './collectors/sop-collector' },
+  { name: 'migrations', file: './collectors/migration-collector' },
 ];
 
 function createLatestPointer(outputDir: string): void {

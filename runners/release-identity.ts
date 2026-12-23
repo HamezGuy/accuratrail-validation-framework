@@ -157,9 +157,10 @@ export function checkoutState(checkout: string): CheckoutState {
   try {
     const commit = git('rev-parse', 'HEAD').trim();
     const root = path.resolve(git('rev-parse', '--show-toplevel').trim());
+    // No optional lock: a status cut off at its time limit would leave one, and stop the checkout's commits.
     // -z: paths are not quoted, and each is relative to the top level. A rename or copy entry
     // is followed by its original path, which is listed too: it no longer holds HEAD's bytes.
-    const entries = git('status', '--porcelain', '-z', '--untracked-files=normal').split('\0');
+    const entries = git('--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=normal').split('\0');
     const changed: string[] = [];
     for (let index = 0; index < entries.length; index++) {
       const entry = entries[index];

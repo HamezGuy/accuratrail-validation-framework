@@ -6,9 +6,7 @@ import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
 import { SYSTEM_INFO } from '../config/system-info';
-import { defaultWorkspaceRoot, resolveFrontendRoot, resolveLibreclinicaApiRoot, resolveSharedTypesRoot } from '../collectors/workspace-paths';
-import { collectSharedTypes } from '../collectors/shared-types-collector';
-import { collectFrontend } from '../collectors/frontend-collector';
+import { defaultWorkspaceRoot, resolveFrontendRoot, resolveLibreclinicaApiRoot } from '../collectors/workspace-paths';
 import { collectSOPs } from '../collectors/sop-collector';
 import {
   checkConfigurationUnderTest, checkDeadSettings, checkEnvironmentSegregation, checkSharedTypesInstallation, checkSoftwareInstallation, checkVendoredReceipts,
@@ -217,28 +215,12 @@ test('a declared major is read from the range forms package.json uses', () => {
   for (const range of ['', 'latest', 'workspace:*', 'file:vendor/x.tgz', '*']) assert.equal(declaredMajor(range), undefined, range);
 });
 
-test('the collectors read the installed shared types build and the frontend checkout, never the retired folders', t => {
+test('the SOP collector reads the current frontend checkout, never the retired folder', t => {
   const workspace = temporaryDirectory(t, 'accura-iq-collectors-');
-  const installed = path.join(workspace, 'libreclinicaapi', 'node_modules', ...PACKAGE.split('/'));
-  write(path.join(installed, 'dist', 'alpha.types.d.ts'),
-    'export interface Alpha {\n  id: string;\n}\nexport type Beta = \'b\';\nexport declare enum Gamma {\n  G = 0\n}\nexport declare const DELTA: string;\n');
-  write(path.join(installed, 'dist', 'unlisted.d.ts'), 'export interface Unlisted {}\n');
-  writeJson(path.join(installed, 'release-manifest.json'), { runtimeFiles: [
-    { path: 'dist/alpha.types.d.ts' }, { path: 'dist/alpha.types.js' }, { path: 'dist/nested/deep.d.ts' },
-  ] });
-  write(path.join(workspace, 'shared-types', 'src', 'decoy.ts'), 'export interface Decoy {}\n');
-  write(path.join(workspace, 'EDCProjectCompliant', 'src', 'app', 'services', 'study.service.ts'),
-    'export class StudyService {\n  loadStudies(): void {}\n}\n');
-  write(path.join(workspace, 'ElectronicDataCaptureReal', 'src', 'app', 'services', 'decoy.service.ts'), 'export class DecoyService {}\n');
   write(path.join(workspace, 'EDCProjectCompliant', 'SOPs_For_Email', 'SOP-015_User_Management.md'), '# SOP-015 User Management\n');
   write(path.join(workspace, 'ElectronicDataCaptureReal', 'SOPs_For_Email', 'SOP-099_Decoy.md'), '# SOP-099 Decoy\n');
 
-  assert.deepEqual(collectSharedTypes(workspace).map(entry => [entry.file, entry.kind, entry.name]), [
-    ['dist/alpha.types.d.ts', 'interface', 'Alpha'], ['dist/alpha.types.d.ts', 'type', 'Beta'], ['dist/alpha.types.d.ts', 'enum', 'Gamma'],
-  ]);
-  assert.deepEqual(collectFrontend(workspace).services.map(entry => entry.className), ['StudyService']);
   assert.deepEqual(collectSOPs(workspace).map(entry => entry.file), ['EDCProjectCompliant/SOPs_For_Email/SOP-015_User_Management.md']);
-  assert.equal(resolveSharedTypesRoot(workspace), path.join(workspace, 'shared-types'));
 });
 
 test('the IQ protocol and the other documents state the corrected checks and no retired layout', t => {
@@ -503,7 +485,7 @@ test('IQ-034 lists every production setting with no reader in EDC src, where it 
   write(path.join(api, 'src', '__tests__', 'fixture.ts'), 'process.env.READ_IN_TEST_ONLY;\n');
   const compose = path.join(ui, 'docker-compose.production.yml');
   write(compose, ['services:', '  db:', '    environment:', '      ORPHAN_IN_ANOTHER_SERVICE: "x"', '  core-api:', '    environment:',
-    '      NODE_ENV: production', '      DISABLE_SOAP: "false"', '      TZ: UTC', ''].join('\n'));
+    '      NODE_ENV: production', '      SET_IN_COMPOSE_ONLY: "false"', '      TZ: UTC', ''].join('\n'));
 
   const result = checkDeadSettings(api, ui, workspace);
   assert.equal(result.passed, false);
@@ -513,13 +495,13 @@ test('IQ-034 lists every production setting with no reader in EDC src, where it 
     { key: 'STRICT_VALIDATION_RULE_SIGNATURES', setIn: ['libreclinicaapi/.env.production.example:3'] },
     { key: 'BACKUP_ENABLED', setIn: ['libreclinicaapi/.env.production.example:4'], readUnder: 'BACKUP_SCHEDULER_ENABLED' },
     { key: 'READ_IN_TEST_ONLY', setIn: ['libreclinicaapi/.env.production.example:8'] },
-    { key: 'DISABLE_SOAP', setIn: ['EDCProjectCompliant/docker-compose.production.yml:8'] },
+    { key: 'SET_IN_COMPOSE_ONLY', setIn: ['EDCProjectCompliant/docker-compose.production.yml:8'] },
   ]);
   assert.match(result.notes, /4 of 9 settings set in the production example and the production compose file have no reader in libreclinicaapi\/src/);
   assert.match(result.notes, /BACKUP_ENABLED \(libreclinicaapi\/\.env\.production\.example:4; the code reads BACKUP_SCHEDULER_ENABLED\)/);
 
   write(path.join(api, 'src', 'config', 'readers.ts'),
-    'export const read = [process.env.STRICT_VALIDATION_RULE_SIGNATURES, process.env.BACKUP_ENABLED, process.env.READ_IN_TEST_ONLY, process.env.DISABLE_SOAP];\n');
+    'export const read = [process.env.STRICT_VALIDATION_RULE_SIGNATURES, process.env.BACKUP_ENABLED, process.env.READ_IN_TEST_ONLY, process.env.SET_IN_COMPOSE_ONLY];\n');
   const clean = checkDeadSettings(api, ui, workspace);
   assert.equal(clean.passed, true, clean.notes);
   fs.rmSync(compose);

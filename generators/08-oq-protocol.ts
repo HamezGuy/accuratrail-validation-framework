@@ -82,7 +82,7 @@ function authenticationCases(): OqTestCase[] {
       id: 'OQ-002', title: 'Unique User ID Verification', requirement: 'URS-AUTH-002', cfr: '11.10(d)',
       riskLevel: 'Critical', preconditions: 'User "testuser" exists in the system',
       steps: [
-        'POST /api/auth/register or user creation endpoint with same username "testuser".',
+        'POST /api/users with the same username "testuser".',
         'Verify response status is 409 or 400 rejection.',
       ],
       expectedResult: 'System rejects duplicate username with HTTP 409/400.',
@@ -229,7 +229,7 @@ function accessControlCases(): OqTestCase[] {
     {
       id: 'OQ-017', title: 'Operator reads lock status', requirement: 'URS-RBAC-007', cfr: '11.10(d)',
       riskLevel: 'High', preconditions: 'Use the selected target and the credential stated in the procedure',
-      steps: ['Use the OQ operator token to GET /api/data-locks/status for the selected form data.'],
+      steps: ['Use the OQ operator token to GET /api/data-locks/status/:eventCrfId for the selected form data.'],
       expectedResult: 'The selected resource returns its lock status.',
       evidence: 'See evidence/oq/OQ-017.json',
     },
@@ -243,7 +243,7 @@ function accessControlCases(): OqTestCase[] {
     {
       id: 'OQ-019', title: 'Anonymous form export refusal', requirement: 'URS-RBAC-009', cfr: '11.10(d)',
       riskLevel: 'Medium', preconditions: 'Use the selected target and the credential stated in the procedure',
-      steps: ['GET /api/export/forms for the study without a token.'],
+      steps: ['GET /api/export/forms/:studyId without a token.'],
       expectedResult: 'The API returns HTTP 401.',
       evidence: 'See evidence/oq/OQ-019.json',
     },
@@ -263,7 +263,7 @@ function accessControlCases(): OqTestCase[] {
       steps: [
         'Change user role to viewer via admin API.',
         'User logs in again to obtain a new JWT.',
-        'Attempt data entry POST /api/form-data.',
+        'Attempt data entry POST /api/forms/save.',
         'Verify response status is 403.',
       ],
       expectedResult: 'Updated role permissions take effect, former coordinator now denied data entry.',
@@ -398,8 +398,8 @@ function esignatureCases(): OqTestCase[] {
       id: 'OQ-033', title: 'E-Signature Requires Re-Authentication', requirement: 'URS-ESIG-001/FRS-ESIG-001', cfr: '11.50(a)',
       riskLevel: 'Critical', preconditions: 'User logged in with form ready to sign',
       steps: [
-        'POST /api/esignatures without password field.',
-        'Verify response is rejected (400/401).',
+        'POST /api/esignature/sign without password field.',
+        'Verify response is rejected (400).',
       ],
       expectedResult: 'System requires password re-entry for e-signature, rejects without it.',
       evidence: 'See evidence/oq/OQ-033.json',
@@ -480,8 +480,8 @@ function esignatureCases(): OqTestCase[] {
       id: 'OQ-041', title: 'Wrong Password Rejected', requirement: 'URS-ESIG-009', cfr: '11.50(a)',
       riskLevel: 'Critical', preconditions: 'User is logged in',
       steps: [
-        'POST /api/esignatures with incorrect password.',
-        'Verify response status is 401 or 403.',
+        'POST /api/esignature/sign with incorrect password.',
+        'Verify response status is 400 with the message "Invalid password".',
       ],
       expectedResult: 'E-signature rejected when password verification fails.',
       evidence: 'See evidence/oq/OQ-041.json',
@@ -506,7 +506,7 @@ function dataOperationsCases(): OqTestCase[] {
       id: 'OQ-043', title: 'Create eCRF Data', requirement: 'FRS-DATA-002', cfr: '11.10(a)',
       riskLevel: 'High', preconditions: 'Study with assigned forms exists, subject enrolled',
       steps: [
-        'POST /api/form-data with valid field values.',
+        'POST /api/forms/save with valid field values.',
         'Verify response status is 200 or 201.',
         'GET the record back.',
         'Verify data persisted correctly.',
@@ -518,7 +518,7 @@ function dataOperationsCases(): OqTestCase[] {
       id: 'OQ-044', title: 'Modify eCRF Data', requirement: 'FRS-DATA-003', cfr: '11.10(e)',
       riskLevel: 'High', preconditions: 'Existing form data in the system',
       steps: [
-        'PUT /api/form-data with updated values and reason.',
+        'POST /api/forms/save with updated values and reasonForChange.',
         'Verify response status is 200.',
         'GET /api/audit for the modified entity.',
         'Verify old value is preserved in audit trail.',
@@ -529,7 +529,7 @@ function dataOperationsCases(): OqTestCase[] {
     {
       id: 'OQ-045', title: 'Operator reaches export resource', requirement: 'FRS-VAL-001', cfr: '11.10(a)',
       riskLevel: 'High', preconditions: 'Use the selected target and the credential stated in the procedure',
-      steps: ['GET /api/export/forms for the study using the operator token.'],
+      steps: ['GET /api/export/forms/:studyId using the operator token.'],
       expectedResult: 'The export resource returns success and data.',
       evidence: 'See evidence/oq/OQ-045.json',
     },
@@ -537,9 +537,9 @@ function dataOperationsCases(): OqTestCase[] {
       id: 'OQ-046', title: 'Data Correction Requires Reason', requirement: 'FRS-DATA-004/URS-AUDIT-008', cfr: '11.10(e)',
       riskLevel: 'Critical', preconditions: 'Existing saved form data',
       steps: [
-        'PUT /api/form-data without reason field.',
+        'POST /api/forms/save with a corrected value and no reasonForChange.',
         'Verify response is rejected (400).',
-        'PUT /api/form-data with reason field.',
+        'POST /api/forms/save with the same correction and reasonForChange.',
         'Verify response is accepted (200).',
       ],
       expectedResult: 'System requires reason for data correction, rejects updates without reason.',
@@ -549,7 +549,7 @@ function dataOperationsCases(): OqTestCase[] {
       id: 'OQ-047', title: 'Export CSV', requirement: 'FRS-EXPORT-001', cfr: '11.10(b)',
       riskLevel: 'Medium', preconditions: 'Study with data exists',
       steps: [
-        'GET /api/export with format=csv.',
+        'POST /api/export/execute with format csv.',
         'Verify response Content-Type is text/csv.',
         'Verify file contains expected columns and data rows.',
       ],
@@ -573,7 +573,7 @@ function dataOperationsCases(): OqTestCase[] {
       id: 'OQ-049', title: 'Record Retrieval', requirement: 'FRS-DATA-005', cfr: '11.10(b)',
       riskLevel: 'High', preconditions: 'Saved form data exists',
       steps: [
-        'GET /api/form-data/:id.',
+        'GET /api/forms/data/:eventCrfId.',
         'Verify response status is 200.',
         'Verify all saved fields returned with correct values.',
       ],
@@ -601,9 +601,9 @@ function dataLockCases(): OqTestCase[] {
       id: 'OQ-051', title: 'Freeze Prevents Editing', requirement: 'FRS-LOCK-001', cfr: '11.10(a)',
       riskLevel: 'Critical', preconditions: 'Subject casebook with data exists',
       steps: [
-        'POST /api/data-locks to freeze casebook.',
-        'Attempt PUT /api/form-data on frozen record.',
-        'Verify response status is 403 or 409.',
+        'POST /api/data-locks/freeze/subject/:id to freeze the casebook.',
+        'Attempt POST /api/forms/save on a frozen form.',
+        'Verify response status is 423 with the code DATA_LOCKED.',
       ],
       expectedResult: 'Frozen casebook rejects data edits.',
       evidence: 'See evidence/oq/OQ-051.json',
@@ -612,7 +612,7 @@ function dataLockCases(): OqTestCase[] {
       id: 'OQ-052', title: 'Lock Prevents All Changes', requirement: 'FRS-LOCK-002', cfr: '11.10(a)',
       riskLevel: 'Critical', preconditions: 'Subject casebook exists',
       steps: [
-        'POST /api/data-locks to lock casebook.',
+        'POST /api/data-locks/subject/:studySubjectId to lock the casebook.',
         'Attempt any modification (edit, query creation, new data entry).',
         'Verify all modification attempts are rejected.',
       ],
@@ -661,12 +661,12 @@ function part11ComplianceCases(): OqTestCase[] {
   return [
     {
       id: 'OQ-056', title: 'Password Expiration Enforcement', requirement: 'URS-AUTH-011', cfr: '11.300(b)',
-      riskLevel: 'Critical', preconditions: 'User account with password older than PASSWORD_EXPIRY_DAYS (default 90)',
+      riskLevel: 'Critical', preconditions: 'PASSWORD_EXPIRY_DAYS is set (expiry is off without it), and a user account has an older password',
       steps: [
-        'Create a user with a password set date older than 90 days (or configured expiry).',
+        'Create a user whose password is older than PASSWORD_EXPIRY_DAYS.',
         'POST /api/auth/login with valid credentials.',
-        'Verify response indicates password expired (e.g., 403 with password_expired flag).',
-        'Change password via PUT /api/auth/change-password.',
+        'Verify response status is 401 with the error PASSWORD_EXPIRED.',
+        'Set a new password with POST /api/auth/change-expired-password.',
         'Verify login succeeds after password change.',
       ],
       expectedResult: 'Login blocked with expired password; succeeds after password reset.',
@@ -702,14 +702,16 @@ function part11ComplianceCases(): OqTestCase[] {
       id: 'OQ-059', title: 'Two-Component E-Signature', requirement: 'URS-ESIG-011', cfr: '11.200(a)(1)',
       riskLevel: 'Critical', preconditions: 'User logged in with form ready to sign',
       steps: [
-        'POST /api/esignatures with signaturePassword only (no signatureUsername).',
+        'POST /api/esignature/sign with password only (no username).',
         'Verify response is rejected (400).',
-        'POST /api/esignatures with signatureUsername only (no signaturePassword).',
+        'POST /api/esignature/sign with username only (no password).',
         'Verify response is rejected (400).',
-        'POST /api/esignatures with both signatureUsername and signaturePassword.',
-        'Verify response is accepted (200/201).',
+        'POST /api/esignature/sign with both username and password.',
+        'Verify response is accepted (200).',
       ],
-      expectedResult: 'E-signature requires both username and password components; rejects incomplete submissions.',
+      expectedResult: 'The signature endpoint requires both username and password and rejects incomplete submissions. '
+        + 'The automated case tries to close a query with a password only. For that action the API takes the user name of the '
+        + 'signed-in session, so the case fails until QA decides whether the session name is enough.',
       evidence: 'See evidence/oq/OQ-059.json',
     },
     {
@@ -728,9 +730,9 @@ function part11ComplianceCases(): OqTestCase[] {
       id: 'OQ-061', title: 'Reason for Change Required', requirement: 'URS-AUDIT-014/FRS-DATA-006', cfr: '11.10(e)',
       riskLevel: 'Critical', preconditions: 'Existing clinical data in the system',
       steps: [
-        'PUT /api/form-data to modify clinical data without reasonForChange field.',
+        'POST /api/forms/save to modify clinical data without reasonForChange field.',
         'Verify response status is 400 with descriptive error.',
-        'PUT /api/form-data with reasonForChange field populated.',
+        'POST /api/forms/save with reasonForChange field populated.',
         'Verify response status is 200.',
         'GET /api/audit for the modified entity — verify reason is captured.',
       ],
@@ -791,10 +793,10 @@ function part11ComplianceCases(): OqTestCase[] {
       id: 'OQ-066', title: 'Username Uniqueness Enforcement', requirement: 'URS-AUTH-015', cfr: '11.300(a)',
       riskLevel: 'Critical', preconditions: 'Existing user with username "testuser"',
       steps: [
-        'POST /api/auth/register with username "testuser" (duplicate).',
+        'POST /api/users with username "testuser" (duplicate).',
         'Verify response status is 409 or 400.',
         'Verify error message indicates username already exists.',
-        'POST /api/auth/register with a unique username.',
+        'POST /api/users with a unique username.',
         'Verify response status is 200/201.',
       ],
       expectedResult: 'Duplicate usernames rejected; unique usernames accepted.',
@@ -882,7 +884,7 @@ function part11ComplianceCases(): OqTestCase[] {
       riskLevel: 'Critical', preconditions: 'System running with audit logging configured',
       steps: [
         'Simulate audit database write failure (e.g., disconnect audit DB or simulate error).',
-        'Attempt a mutation request (POST /api/form-data).',
+        'Attempt a mutation request (POST /api/forms/save).',
         'Verify response status is 503 Service Unavailable.',
         'Verify no data was persisted (mutation rolled back).',
         'Restore audit database connectivity.',

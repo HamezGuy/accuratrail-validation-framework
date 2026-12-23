@@ -119,7 +119,7 @@ test('the inventory lists fourteen systems with unique ids, unique gap ids and t
   ]);
   for (const entry of inventory) {
     assert.equal(new Set(entry.gaps.map(gap => gap.id)).size, entry.gaps.length, entry.id);
-    assert.ok(entry.gaps.length > 0 && entry.ta3Uses.length > 0, `${entry.id} names its TA3 uses and gaps`);
+    assert.ok(entry.ta3Uses.length > 0, `${entry.id} names its TA3 uses`);
     for (const gap of entry.gaps) assert.ok(gap.item.trim() && gap.text.trim(), `${entry.id} ${gap.id}`);
   }
   assert.deepEqual([D04.id, D04.system, D04.status, [...D04.flags]],
@@ -161,7 +161,8 @@ test('a fake platform root: statements quoted with hash and line, stale inventor
   assert.deepEqual(flags.probe, { file: '.env.production.example', rule: 'contains', literal: 'ENABLE_DOMAIN_EVENTS=false', status: 'open', line: 3 });
   assert.equal(documents.probe?.status, 'probe-not-matched');
   assert.equal(documents.probe?.line, undefined);
-  assert.equal(release.probe, null, 'a stated gap has no probe');
+  assert.equal(release.probe?.status, 'file-missing');
+  assert.equal(row(summary, 'edc-ui').gaps.find(gap => gap.id === 'manual-pq-pending')?.probe, null, 'a stated gap has no probe');
 
   const csl = row(summary, 'semantic-layer');
   assert.deepEqual([csl.repo, csl.head, csl.dirty], ['ClinicalSemanticLayer', null, null], 'a folder that is not its own checkout');
@@ -174,7 +175,7 @@ test('a fake platform root: statements quoted with hash and line, stale inventor
   assert.ok(absent.gaps.every(gap => gap.probe === null || gap.probe.status === 'file-missing'));
   assert.deepEqual(row(summary, 'libreclinica-core').statement, { status: 'not-stated' });
   for (const entry of summary.systems) {
-    assert.equal(entry.status, 'gap', `${entry.id}: no evidence plan, so every system shows its gap`);
+    assert.equal(entry.status, 'gap', `${entry.id}: no evidence plan, so the status of every system is gap`);
     assert.deepEqual(entry.evidence, []);
   }
   assert.equal(summary.evidencePlan, null);
